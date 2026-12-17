@@ -53,15 +53,16 @@
 ## 7. Panel UI
 
 - [x] 7.1 Segmented control Queue/Playlists/Likes/Podcasts/Search under the player (design D9) with per-list Loading/Loaded/Error+Retry states and greyed unavailable tracks; verify each state renders by forcing it from a debug build flag
-- [x] 7.2 Player block of design D9: full-width artwork with rounded corners, title/artist, thin seek bar with elapsed/-remaining, large prev/play-pause/next, volume, dimmed placeholder when idle; verify controls drive the player
+- [x] 7.2 Compact player of design D9, pinned with the tabs above the scrolling list: artwork, title/artist, like, prev/play-pause/next, thin seek bar with elapsed/-remaining, volume, dimmed placeholder when idle; verify controls drive the player
 - [ ] 7.3 Infinite scroll for playlist continuations; verify on a playlist longer than one page
 - [x] 7.4 Thumbnails via egui_extras loaders with disk cache in `~/Library/Caches/ytmusic-tray/`; verify thumbnails appear and the cache directory fills
-- [ ] 7.5 Wire Play/Pause in the tray context menu; verify it toggles playback
+- [ ] 7.5 Icon shows playback (a still record while playing, SF Symbol `play.circle` otherwise with a drawn fallback; the icon changes only with the state; the playing track's artwork in the lists turns into a spinning record while the panel shows it, still when paused or under "Reduce motion"; tooltip and VoiceOver label with state and track); right click or Control-click plays/pauses, Option-click opens the menu with Play/Pause and Quit; verify on the menu bar
 - [x] 7.6 Translucent blurred background (NSVisualEffectView under a transparent egui view) and system font, with the solid dark fallback of D9; verify the desktop shows blurred through the panel
 - [x] 7.7 Podcasts tab: the account's podcast lists; opening one lists its episodes, clicking an episode plays it; verify on the owner's New Episodes
 - [x] 7.8 Playlists tab shows recommended shelves after the library (own Loading/Failed+Retry state); a recommended playlist opens and plays; verify on the owner's account
 - [ ] 7.9 Heart in the player: like/unlike the current track through the Core, Likes list follows, revert and toast on failure; local journal `~/Library/Application Support/ytmusic-tray/likes.jsonl` (id, title, artists, liked/unliked, time); verify on the owner's account
 - [ ] 7.10 Ukrainian interface: all app texts in Ukrainian, `hl=uk` for library and home (parsers of track lists and search keep `hl=en`, their bylines are parsed by English words); verify the tabs fit
+- [x] 7.12 Accessibility (asked for by the owner on 2026-12-17): hand-drawn controls named for VoiceOver (buttons, tabs with their selected state, rows with title/artist/duration/"зараз грає", sliders with their read-out value and Increment/Decrement), keyboard focus ring, arrow keys on the sliders, Space/Esc/Cmd+F, tooltips with the full text of cut titles, solid background under "Reduce transparency"/"Increase contrast"; verify with VoiceOver on
 - [x] 7.11 "Згенеровано для вас" section at the top of Playlists: build/refresh button, Loading/Failed+Retry, the three playlists open and play; verify on the owner's account
 
 ## 8. System media controls

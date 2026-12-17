@@ -4,13 +4,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Color32, FontId, Galley, Painter, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, FontId, Galley, Key, Painter, Rect, Response, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
 
 pub const TEXT: Color32 = Color32::from_rgb(245, 245, 247);
-pub const SECONDARY: Color32 = Color32::from_rgb(152, 152, 159);
-pub const DIM: Color32 = Color32::from_rgb(88, 88, 94);
-pub const ACCENT: Color32 = Color32::from_rgb(255, 55, 95);
+// Contrast on SOLID_BG: TEXT 15.3:1, SECONDARY 7.5:1, ACCENT 6.0:1, DIM 3.8:1 (unavailable tracks,
+// still readable).
+pub const SECONDARY: Color32 = Color32::from_rgb(174, 174, 180);
+pub const DIM: Color32 = Color32::from_rgb(120, 120, 126);
+pub const ACCENT: Color32 = Color32::from_rgb(255, 105, 135);
 pub const SOLID_BG: Color32 = Color32::from_rgb(30, 30, 32);
+/// Keyboard focus ring, the system blue of dark mode.
+pub const FOCUS: Color32 = Color32::from_rgb(10, 132, 255);
 
 /// Uses the Mac's own system font (read from the system at runtime, not bundled) ahead of egui's
 /// default font. Without it egui keeps its default and the panel still works.
@@ -24,12 +28,26 @@ pub fn install_system_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Dense enough that secondary text keeps about 4:1 even over a light desktop.
 pub fn translucent_bg() -> Color32 {
-    Color32::from_rgba_unmultiplied(30, 30, 32, 150)
+    Color32::from_rgba_unmultiplied(30, 30, 32, 215)
 }
 
 pub fn hover_fill() -> Color32 {
     Color32::from_white_alpha(16)
+}
+
+/// Rings a widget drawn by hand while it holds the keyboard focus.
+pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(1.0), radius, Stroke::new(2.0, FOCUS), egui::StrokeKind::Outside);
+    }
+}
+
+/// Names a hand-drawn button for VoiceOver.
+pub fn name_button(ui: &Ui, response: &Response, label: &str) {
+    let enabled = ui.is_enabled() && response.sense.senses_click();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
 }
 
 #[derive(Clone, Copy)]
@@ -38,8 +56,7 @@ pub enum Icon {
     Pause,
     Previous,
     Next,
-    VolumeLow,
-    VolumeHigh,
+    Volume,
     Back,
     Heart,
     HeartFilled,
@@ -82,7 +99,7 @@ pub fn paint_icon(painter: &Painter, icon: Icon, r: Rect, color: Color32) {
                 triangle(painter, pos2(mid.x, top), pos2(mid.x, bottom), pos2(r.left(), mid.y), color);
             }
         }
-        Icon::VolumeLow | Icon::VolumeHigh => {
+        Icon::Volume => {
             let body = Rect::from_min_size(pos2(r.left(), r.center().y - h * 0.18), vec2(w * 0.22, h * 0.36));
             painter.rect_filled(body, 1.0, color);
             painter.add(Shape::convex_polygon(
@@ -95,12 +112,10 @@ pub fn paint_icon(painter: &Painter, icon: Icon, r: Rect, color: Color32) {
                 color,
                 Stroke::NONE,
             ));
-            if matches!(icon, Icon::VolumeHigh) {
-                let stroke = Stroke::new(1.5, color);
-                for (x, half) in [(0.72, 0.18), (0.92, 0.32)] {
-                    let x = r.left() + w * x;
-                    painter.line_segment([pos2(x, r.center().y - h * half), pos2(x, r.center().y + h * half)], stroke);
-                }
+            let stroke = Stroke::new(1.5, color);
+            for (x, half) in [(0.72, 0.18), (0.92, 0.32)] {
+                let x = r.left() + w * x;
+                painter.line_segment([pos2(x, r.center().y - h * half), pos2(x, r.center().y + h * half)], stroke);
             }
         }
         Icon::Heart | Icon::HeartFilled => {
@@ -134,10 +149,13 @@ pub fn paint_icon(painter: &Painter, icon: Icon, r: Rect, color: Color32) {
     }
 }
 
-/// A borderless round icon button with a hover circle.
-pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> Response {
+/// A borderless round icon button with a hover circle. `label` names it for VoiceOver and in its
+/// tooltip.
+pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool, label: &str) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), sense);
+    name_button(ui, &response, label);
+    focus_ring(ui, &response, rect.shrink(2.0), size * 0.5);
     if ui.is_rect_visible(rect) {
         if enabled && response.hovered() {
             ui.painter().circle_filled(rect.center(), size * 0.5, hover_fill());
@@ -149,33 +167,75 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> Respons
         };
         paint_icon(ui.painter(), icon, rect.shrink(size * 0.28), color);
     }
-    response
+    if enabled { response.on_hover_text(label) } else { response }
+}
+
+/// What a [`thin_slider`] is, for VoiceOver and the keyboard.
+pub struct SliderAccess<'a> {
+    pub label: &'a str,
+    /// The value as read out, such as "0:31 з 4:38".
+    pub spoken: String,
+    /// How far one arrow key press or VoiceOver step moves it, as a fraction of the whole.
+    pub step: f32,
+}
+
+/// Arrow key presses (while focused) and VoiceOver increments, as signed steps.
+fn keyboard_steps(ui: &Ui, response: &Response) -> i32 {
+    use egui::accesskit::Action;
+    let mut steps = 0;
+    if response.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        steps += ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
+    }
+    steps + ui.input(|i| i.num_accesskit_action_requests(response.id, Action::Increment) as i32 - i.num_accesskit_action_requests(response.id, Action::Decrement) as i32)
 }
 
 /// A thin slider in the Apple style: a 4 px line that thickens and shows a knob under the pointer.
-/// Returns the response and the value the pointer is setting, if any.
-pub fn thin_slider(ui: &mut Ui, value: f32, width: f32, enabled: bool) -> (Response, Option<f32>) {
+/// Returns the response, the value the pointer is setting, if any, and the value the arrow keys
+/// or VoiceOver set this frame, if any.
+pub fn thin_slider(ui: &mut Ui, value: f32, width: f32, enabled: bool, access: SliderAccess) -> (Response, Option<f32>, Option<f32>) {
     let sense = if enabled { Sense::click_and_drag() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 16.0), sense);
-    let active = enabled && (response.hovered() || response.dragged());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), sense);
+    response.widget_info(|| WidgetInfo { current_text_value: Some(access.spoken.clone()), ..WidgetInfo::slider(enabled, f64::from(value), access.label) });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        use egui::accesskit::Action;
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(1.0);
+        node.set_numeric_value_step(f64::from(access.step));
+        if enabled {
+            node.add_action(Action::Increment);
+            node.add_action(Action::Decrement);
+        }
+    });
+    let steps = if enabled { keyboard_steps(ui, &response) } else { 0 };
+    let keyed = (steps != 0).then(|| (value + steps as f32 * access.step).clamp(0.0, 1.0));
+    focus_ring(ui, &response, rect, 8.0);
+    let active = enabled && (response.hovered() || response.dragged() || response.has_focus());
     let pointer_value = response
         .interact_pointer_pos()
         .filter(|_| response.dragged() || response.clicked())
         .map(|p| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
     let shown = pointer_value.unwrap_or(value).clamp(0.0, 1.0);
     if ui.is_rect_visible(rect) {
-        let thickness = if active { 6.0 } else { 4.0 };
+        let thickness = if active { 7.0 } else { 5.0 };
         let line = Rect::from_center_size(rect.center(), vec2(rect.width(), thickness));
         let painter = ui.painter();
-        painter.rect_filled(line, thickness / 2.0, Color32::from_white_alpha(45));
+        painter.rect_filled(line, thickness / 2.0, Color32::from_white_alpha(80));
         let filled = Rect::from_min_max(line.min, pos2(line.left() + line.width() * shown, line.bottom()));
         let fill = if !enabled { DIM } else if active { TEXT } else { SECONDARY };
         painter.rect_filled(filled, thickness / 2.0, fill);
         if active {
-            painter.circle_filled(pos2(filled.right(), line.center().y), 6.0, TEXT);
+            painter.circle_filled(pos2(filled.right(), line.center().y), 7.0, TEXT);
         }
     }
-    (response, pointer_value)
+    (response, pointer_value, keyed)
+}
+
+/// Where a point of the record's label, at `angle` on the disc, takes its color from the cover:
+/// the cover's square `uv` turned back by the record's `rotation`.
+pub fn label_uv(uv: Rect, angle: f32, rotation: f32) -> egui::Pos2 {
+    let turned = angle - rotation;
+    uv.center() + vec2(uv.width() / 2.0 * turned.cos(), uv.height() / 2.0 * turned.sin())
 }
 
 /// One line of text cut with an ellipsis at `width`.
@@ -201,6 +261,77 @@ mod tests {
     fn durations_show_hours_only_when_needed() {
         assert_eq!(mmss(Duration::from_secs(185)), "3:05");
         assert_eq!(mmss(Duration::from_secs(5339)), "1:28:59");
+    }
+
+    #[test]
+    fn the_record_label_turns_the_cover_and_stays_inside_it() {
+        let uv = Rect::from_min_max(pos2(0.25, 0.0), pos2(0.75, 1.0));
+        let still = label_uv(uv, 0.0, 0.0);
+        assert!((still.x - 0.75).abs() < 1e-6 && (still.y - 0.5).abs() < 1e-6);
+        let turned = label_uv(uv, std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+        assert!((turned - still).length() < 1e-6, "a quarter turn brings the right edge under the bottom");
+        for step in 0..32 {
+            let p = label_uv(uv, step as f32 * 0.4, 1.3);
+            assert!(uv.expand(1e-6).contains(p));
+        }
+    }
+
+    use egui::accesskit::{Action, Node, Role as AxRole};
+
+    fn pass(ctx: &egui::Context, events: Vec<egui::Event>, draw: &mut impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let input = egui::RawInput { events, focused: true, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| draw(ui));
+        output.textures_delta.clear();
+        output
+    }
+
+    fn node(output: &egui::FullOutput, label: &str) -> Node {
+        let update = output.platform_output.accesskit_update.as_ref().expect("accessibility tree");
+        update.nodes.iter().find(|(_, node)| node.label() == Some(label)).map(|(_, node)| node.clone()).unwrap_or_else(|| panic!("no node labelled {label:?}"))
+    }
+
+    fn arrow_right() -> egui::Event {
+        egui::Event::Key { key: Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn icon_buttons_are_named_for_voiceover() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let output = pass(&ctx, Vec::new(), &mut |ui| {
+            icon_button(ui, Icon::Next, 30.0, true, "Наступна");
+            icon_button(ui, Icon::Previous, 30.0, false, "Попередня");
+        });
+        let next = node(&output, "Наступна");
+        assert_eq!(next.role(), AxRole::Button);
+        assert!(next.supports_action(Action::Click) && next.supports_action(Action::Focus));
+        assert!(node(&output, "Попередня").is_disabled());
+    }
+
+    #[test]
+    fn sliders_read_out_their_value_and_step_with_the_keyboard() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let keyed = std::cell::Cell::new(None);
+        let id = std::cell::Cell::new(None);
+        let mut draw = |ui: &mut Ui| {
+            let access = SliderAccess { label: "Гучність", spoken: "50%".into(), step: 0.05 };
+            let (response, _, value) = thin_slider(ui, 0.5, 100.0, true, access);
+            id.set(Some(response.id));
+            keyed.set(value);
+        };
+        let output = pass(&ctx, Vec::new(), &mut draw);
+        let volume = node(&output, "Гучність");
+        assert_eq!(volume.role(), AxRole::Slider);
+        assert_eq!(volume.value(), Some("50%"));
+        assert!(volume.supports_action(Action::Increment) && volume.supports_action(Action::Decrement));
+        assert_eq!(keyed.get(), None);
+
+        ctx.memory_mut(|m| m.request_focus(id.get().unwrap()));
+        pass(&ctx, Vec::new(), &mut draw);
+        pass(&ctx, vec![arrow_right()], &mut draw);
+        assert_eq!(keyed.get(), Some(0.55));
+        assert!(ctx.memory(|m| m.has_focus(id.get().unwrap())), "the arrow key moved the slider, not the focus");
     }
 }
 

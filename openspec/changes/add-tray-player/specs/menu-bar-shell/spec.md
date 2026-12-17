@@ -28,11 +28,15 @@ A left click on the menu bar icon SHALL show the panel directly under the icon; 
 - **WHEN** the panel is open and the user clicks anywhere outside it
 - **THEN** the panel hides and playback continues
 
-### Requirement: Icon context menu
-A right click on the icon SHALL open a short menu with Play/Pause and Quit.
+### Requirement: Icon shows and toggles playback
+The icon SHALL show whether music is playing, and its tooltip SHALL name the state and the current track. A right click (or Control-click) on the icon SHALL play or pause without opening the panel. An Option-click SHALL open a short menu with Play/Pause and Quit.
+
+#### Scenario: Pause from the menu bar
+- **WHEN** music is playing and the user right-clicks the icon
+- **THEN** playback pauses, the panel stays closed, and the icon changes to the paused state
 
 #### Scenario: Quit from the menu
-- **WHEN** the user right-clicks the icon and chooses Quit
+- **WHEN** the user Option-clicks the icon and chooses Quit
 - **THEN** playback stops and the app exits
 
 ### Requirement: Missing external tools are reported

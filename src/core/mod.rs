@@ -497,10 +497,13 @@ impl Core {
         let Some(player) = self.player.as_mut() else { return };
         let effects = player.tick();
         let playing = player.is_playing();
+        let position = player.position();
+        let changed = !effects.is_empty();
         self.apply(effects);
-        if playing {
-            // Position only: the panel repaints on its own schedule while visible.
-            self.publish();
+        if playing && !changed {
+            // Position only, without copying the queue: the panel repaints on its own schedule
+            // while visible.
+            self.playback.lock().unwrap().position = position;
         }
     }
 }

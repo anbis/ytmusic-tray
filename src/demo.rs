@@ -1,4 +1,4 @@
-//! Debug builds only: `YTMUSIC_DEMO=player|queue|playlists|likes|podcasts` starts the panel open on that
+//! Debug builds only: `YTMUSIC_DEMO=queue|playlists|likes|podcasts` starts the panel open on that
 //! tab with invented songs, drawn covers and silent playback, for README screenshots. It reads no
 //! Chrome data, makes no network calls and writes nothing.
 
@@ -200,7 +200,7 @@ impl YouTube for DemoYouTube {
 
     fn tracks(&self, key: ListKey, _: Option<String>, _: Session) -> YtFuture<Page<Track>> {
         let items = match key {
-            ListKey::Liked => songs(3, 20).into_iter().map(|t| Track { liked: true, ..t }).collect(),
+            ListKey::Liked => songs(0, 20).into_iter().map(|t| Track { liked: true, ..t }).collect(),
             ListKey::Playlist(id) if id.starts_with("VLdemo-new") || id.starts_with("VLdemo-later") => episodes(),
             ListKey::Playlist(_) => songs(5, 22),
             ListKey::Generated(_) => Vec::new(),

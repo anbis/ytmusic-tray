@@ -293,6 +293,11 @@ impl Player {
         !self.slots.is_empty() && !self.out.is_paused()
     }
 
+    /// Position in the playing track, as in [`Self::snapshot`], without copying the queue.
+    pub fn position(&self) -> Duration {
+        if self.slots.is_empty() { Duration::ZERO } else { self.out.position() }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let current = self.queue.current().cloned();
         let has_source = !self.slots.is_empty();

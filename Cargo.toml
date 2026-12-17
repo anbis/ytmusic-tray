@@ -13,7 +13,7 @@ egui_extras = { version = "0.38", default-features = false, features = ["image"]
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp", "png"] }
 libc = "0.2"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSView", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSRunningApplication", "NSScreen", "NSGraphics", "NSVisualEffectView", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSView", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSRunningApplication", "NSScreen", "NSGraphics", "NSVisualEffectView", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSWorkspace", "NSAccessibility", "NSAccessibilityProtocols", "NSFontDescriptor"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSGeometry", "NSProcessInfo", "NSString", "NSURL"] }
 pbkdf2 = "0.12"
 raw-window-handle = "0.6"

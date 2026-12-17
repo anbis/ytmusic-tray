@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::audio::player::Snapshot;
 use crate::core::{self, Command, CoreHandle, Deps, Event, Generated, ListKey, generated};
 use crate::session::SessionError;
-use crate::shell::{Tray, panel, tools};
+use crate::shell::{Tray, TrayState, panel, tools};
 use crate::ytm::{Page, Playlist, Shelf, Track};
 
 const TOAST_FOR: Duration = Duration::from_secs(5);
@@ -26,7 +26,7 @@ enum Auth {
     SignedOut(Option<String>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Tab {
     Queue,
     Playlists,
@@ -103,9 +103,8 @@ pub struct PanelApp {
     /// Demo mode: when it started; the panel opens by itself once the startup frames are done.
     demo: Option<Instant>,
     shot_requested: bool,
-    /// Demo mode: the track is moved forward and the list scrolled into view once, after loading.
+    /// Demo mode: the track is moved forward once, after loading.
     demo_arranged: bool,
-    scroll_to: Option<f32>,
     library: Option<Load<Vec<Playlist>>>,
     /// Recommended playlist shelves of the home page.
     home: Option<Load<Vec<Shelf>>>,
@@ -117,16 +116,15 @@ pub struct PanelApp {
     /// Likes set from this panel, by video id, until the list the track came from is reloaded.
     liked: HashMap<String, bool>,
     query: String,
+    /// Set by Cmd+F: the search field takes the focus when it is next drawn.
+    focus_search: bool,
     searched: Option<ListKey>,
     toast: Option<(String, Instant)>,
     /// Seek bar position while the user drags it, before the seek is sent.
     seeking: Option<f32>,
     volume: Option<f32>,
-    /// Bottom of the player block in scroll content coordinates, from the last frame.
-    player_bottom: f32,
-    scroll_offset: f32,
     translucent: bool,
-    _tray: Tray,
+    tray: Tray,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -143,7 +141,7 @@ impl PanelApp {
         let tray = Tray::create(cc.egui_ctx.clone(), core.commands.clone())?;
         crate::media_keys::start(core.commands.clone(), core.playback.clone());
         panel::install(cc, tray.status_item())?;
-        let translucent = panel::install_blur();
+        let translucent = !panel::prefers_solid_background() && panel::install_blur();
         egui_extras::install_image_loaders(&cc.egui_ctx);
         cc.egui_ctx.add_bytes_loader(Arc::new(thumbs::ThumbLoader::new(runtime.handle().clone())));
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
@@ -157,7 +155,6 @@ impl PanelApp {
             demo: None,
             shot_requested: false,
             demo_arranged: false,
-            scroll_to: None,
             library: None,
             home: None,
             generated: Vec::new(),
@@ -166,14 +163,13 @@ impl PanelApp {
             lists: HashMap::new(),
             liked: HashMap::new(),
             query: String::new(),
+            focus_search: false,
             searched: None,
             toast: None,
             seeking: None,
             volume: None,
-            player_bottom: 0.0,
-            scroll_offset: 0.0,
             translucent,
-            _tray: tray,
+            tray,
             _runtime: runtime,
         };
         if let Some(tab) = demo {
@@ -191,9 +187,6 @@ impl PanelApp {
         if !self.demo_arranged && started.elapsed() > Duration::from_millis(1500) {
             self.demo_arranged = true;
             self.send(Command::Seek(Duration::from_secs(74)));
-            if std::env::var("YTMUSIC_DEMO").as_deref() != Ok("player") {
-                self.scroll_to = Some(self.player_bottom - 20.0);
-            }
         }
         if self.shot_requested || started.elapsed() < Duration::from_secs(3) {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -213,7 +206,7 @@ impl PanelApp {
         crate::demo::register_covers(ctx);
         self.set_generated(crate::demo::generated());
         self.tab = match tab {
-            "queue" | "player" => Tab::Queue,
+            "queue" => Tab::Queue,
             "likes" => Tab::Likes,
             "podcasts" => Tab::Podcasts,
             _ => Tab::Playlists,
@@ -394,24 +387,45 @@ impl PanelApp {
     }
 
     fn main_screen(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) {
-        let mut area = egui::ScrollArea::vertical().auto_shrink(false);
-        if let Some(offset) = self.scroll_to.take() {
-            area = area.vertical_scroll_offset(offset);
-        }
-        let output = area.show(ui, |ui| {
-            egui::Frame::NONE.inner_margin(egui::Margin::same(MARGIN as i8)).show(ui, |ui| {
-                let top = ui.min_rect().top();
-                self.player_block(ui, snapshot);
-                self.player_bottom = ui.min_rect().bottom() - top;
-                ui.add_space(18.0);
-                self.tabs(ui);
-                ui.add_space(10.0);
+        let margin = MARGIN as i8;
+        let header = egui::Frame::NONE.inner_margin(egui::Margin { left: margin, right: margin, top: margin, bottom: 10 }).show(ui, |ui| {
+            self.compact_player(ui, snapshot);
+            ui.add_space(14.0);
+            self.tabs(ui);
+        });
+        let line = header.response.rect;
+        ui.painter().hline(line.x_range(), line.bottom(), egui::Stroke::new(1.0, egui::Color32::from_white_alpha(14)));
+        egui::ScrollArea::vertical().id_salt(self.tab).auto_shrink(false).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: margin, right: margin, top: 10, bottom: margin }).show(ui, |ui| {
                 self.tab_content(ui, snapshot);
             });
         });
-        self.scroll_offset = output.state.clamped_offset().y;
-        if self.scroll_offset > self.player_bottom - 40.0 && snapshot.current.is_some() {
-            self.mini_bar(ui, snapshot);
+    }
+
+    /// Esc closes the panel, Space plays or pauses when no control has the keyboard focus (a
+    /// focused control takes Space itself), Cmd+F opens the search.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        let nothing_focused = ctx.memory(|m| m.focused().is_none());
+        let (escape, space, find) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::Escape),
+                nothing_focused && i.consume_key(Modifiers::NONE, Key::Space),
+                i.consume_key(Modifiers::COMMAND, Key::F),
+            )
+        });
+        if escape {
+            panel::hide();
+        }
+        if !matches!(self.auth, Auth::SignedIn) {
+            return;
+        }
+        if space {
+            self.send(Command::TogglePlayPause);
+        }
+        if find {
+            self.tab = Tab::Search;
+            self.focus_search = true;
         }
     }
 
@@ -433,7 +447,7 @@ impl PanelApp {
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_max_width(width);
-                        ui.label(egui::RichText::new(message).size(12.0).color(style::TEXT));
+                        ui.label(egui::RichText::new(message).size(13.0).color(style::TEXT));
                     });
             });
         ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -458,6 +472,12 @@ impl eframe::App for PanelApp {
         while let Ok(event) = self.core.events.try_recv() {
             self.handle(event);
         }
+        self.shortcuts(ctx);
+        let state = {
+            let playback = self.core.playback.lock().unwrap();
+            TrayState { playing: playback.playing, track: playback.current.as_ref().map(|t| (t.title.clone(), t.artists.clone())) }
+        };
+        self.tray.show(state);
         // Keeps the panel above System Settings while the owner drags the app into Full Disk Access.
         let privacy_blocked = SessionError::PrivacyBlocked.to_string();
         panel::set_pinned(matches!(&self.auth, Auth::SignedOut(Some(reason)) if *reason == privacy_blocked));

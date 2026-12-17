@@ -195,32 +195,50 @@ souvlaki `MediaControls` created on the main thread after the event loop starts;
 forwards `MediaControlEvent` into the Command channel. Core pushes metadata (title, artist,
 `cover_url`, duration) and playback state/position on every change and every ~5 s.
 
-### D9. UI (layout chosen by the owner on 2026-12-16: large artwork, in the spirit of the Apple Music mini player)
+### D9. UI (compact player chosen by the owner on 2026-12-17, replacing the large artwork of 2026-12-16)
 
 ```
 ┌───────────────────────────────────┐  translucent blurred background, rounded corners
-│ ┌───────────────────────────────┐ │
-│ │       artwork, full width     │ │  rounded corners, soft shadow
-│ └───────────────────────────────┘ │
-│  Title (bold)                     │
-│  Artist — Album (secondary)       │
-│  ━━━━━━━━━━━○──────────────────   │  thin seek bar, elapsed / -remaining
-│        ⏮       ⏸       ⏭          │  large borderless buttons
-│  volume ──────────────○────       │
-│ ───────────────────────────────── │
+│ ┌────┐ Title (bold)    ♡  ⏮ ⏸ ⏭  │  52 px artwork, title, Artist — Album, like, transport
+│ └────┘ Artist — Album             │
+│ 1:15 ━━━━━━○──────── -2:18 🔈 ━━━ │  thin seek bar, elapsed / -remaining, volume
 │ [Queue][Playlists][Likes][Pods][⌕]│  segmented control
-│  list rows with 40 px thumbnails  │
+│ ───────────────────────────────── │
+│  list rows with 40 px thumbnails  │  only this part scrolls
 └───────────────────────────────────┘
 ```
 
-- Full-width artwork leaves little height for lists in a 600 px panel, so the whole panel scrolls as
-  one: the player block scrolls away with the list, and a compact bar (small artwork, title, play/
-  pause, next) pins to the top once the controls are out of view. Video stills from radio
-  (`i.ytimg.com`, 16:9 inside 4:3) are cropped to their center square.
+- The compact player and the tabs stay at the top; only the list below them scrolls, and each tab
+  keeps its own scroll position. The first layout had full-width artwork that scrolled away with
+  the list and a compact bar pinned once it was out of view; the owner preferred the controls and
+  tabs always in view and the height given to the list. Video stills from radio (`i.ytimg.com`,
+  16:9 inside 4:3) are cropped to their center square.
+- Accessibility: egui exposes its widgets to VoiceOver through AccessKit, but the controls painted
+  by hand have no name of their own, so each one reports a `WidgetInfo`: buttons by their action
+  ("Пауза", "Наступна"), tabs with their selected state, list rows as "title, artist, duration,
+  зараз грає", the seek and volume bars as sliders with a read-out value ("0:31 з 4:38", "80%") and
+  VoiceOver's Increment/Decrement. Keyboard: Tab and the arrows move the focus, drawn as a blue
+  ring; on a slider the left/right arrows step it (5 s, 5 %); Space plays/pauses when no control
+  has the focus, Esc closes the panel, Cmd+F opens the search. Cut titles show their full text in
+  a tooltip. "Reduce transparency" or "Increase contrast", read once at start, keep the solid
+  background; on it secondary text has a contrast of 5.8:1 and the accent 4.7:1.
 - Debug builds read `YTMUSIC_FORCE_STATE=loading|error|empty` and show that state in every list,
   to check each state's look (task 7.1).
 - General macOS look only: no Apple logos, icons or artwork. Buttons are drawn as simple vector
-  shapes in egui.
+  shapes in egui. The one exception, asked for by the owner on 2026-12-17: the paused menu bar icon
+  is the system's SF Symbol `play.circle` through `NSImage`, drawn by macOS and not bundled; while
+  music plays the icon is a drawn record, in keeping with the name and the app icon.
+- Cost: the app should use next to nothing while it plays in the background. The menu bar icon is
+  therefore still and changes only with the state: macOS redraws every copy of a status item on
+  each change, and an 8-frames-a-second icon measured about a tenth of a core on the main thread
+  plus as much again in drawing. Motion lives only in the open panel: the playing track's artwork
+  becomes a record (dark disc with grooves, the cover as a round label drawn as one textured fan)
+  that turns at 33⅓ rpm, 20 frames a second, only while that row is drawn; it stops where it is
+  when paused. With "Reduce motion" on it never turns.
+- Readability (owner, 2026-12-17): text at 12.5–16 pt, rows 60 pt, buttons 34–40 pt; secondary
+  text 7.5:1, unavailable tracks 3.8:1 with "недоступно" written out; the playing track has bars
+  as a record as well as the accent color; tabs are as wide as their labels; the translucent
+  background is dense enough to keep about 4:1 over a light desktop.
 - Background: an `NSVisualEffectView` (material `.popover`/`.hudWindow`, blending behind window)
   inserted under the egui view through the same AppKit access as D3, with a transparent eframe
   viewport and a transparent egui panel fill. Fallback if the GPU surface cannot be made
@@ -228,7 +246,7 @@ forwards `MediaControlEvent` into the Command channel. Core pushes metadata (tit
 - Font: the system font (SF Pro) via eframe's system font provider; fall back to egui's default.
 - When nothing plays yet, the artwork area shows a neutral placeholder and the controls are dimmed.
 - Each list has its own `Loading | Loaded | Error(msg)` state with Retry; unavailable tracks are
-  greyed. Artwork at 600 px for the hero image, 60 px in lists, through `egui_extras` image loaders
+  greyed. Artwork at 120 px for the player, 60 px in lists, through `egui_extras` image loaders
   (`http`, `image` with jpeg/webp) with a disk cache under `~/Library/Caches/ytmusic-tray/`.
 
 ### D10. Tool check

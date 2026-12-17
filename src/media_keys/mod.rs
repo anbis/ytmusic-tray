@@ -48,11 +48,10 @@ pub fn start(commands: UnboundedSender<Command>, playback: Arc<Mutex<Snapshot>>)
         .spawn(move || {
             let mut published = Published::default();
             loop {
-                let snapshot = playback.lock().map(|s| s.clone());
-                if let Ok(snapshot) = snapshot {
-                    for update in published.updates(&snapshot, Instant::now()) {
-                        apply(&mut controls, update);
-                    }
+                // Compared under the lock, without copying the queue; macOS is told after it.
+                let updates = playback.lock().map(|snapshot| published.updates(&snapshot, Instant::now()));
+                for update in updates.unwrap_or_default() {
+                    apply(&mut controls, update);
                 }
                 std::thread::sleep(POLL);
             }

@@ -21,8 +21,8 @@
 
 <br>
 
-<img src="docs/screenshots/player.png" width="250" alt="Now playing">
 <img src="docs/screenshots/playlists.png" width="250" alt="Playlists: generated for you, library and mixes">
+<img src="docs/screenshots/likes.png" width="250" alt="Liked songs">
 <img src="docs/screenshots/queue.png" width="250" alt="Queue">
 
 <sub>Screenshots from the built-in demo mode: invented songs, drawn covers.</sub>
@@ -31,8 +31,9 @@
 
 ## Features
 
-- **Menu bar only.** Click the icon, a panel drops down; click away and it hides. No Dock icon, no
-  window to manage.
+- **Menu bar only.** Click the icon, a panel drops down; click away and it hides. The icon shows
+  whether music plays (a record while it does); right-click it to play or pause, Option-click for the menu with Quit. No
+  Dock icon, no window to manage.
 - **Native.** Rust and egui, no Electron and no web engine, so it opens instantly.
 - **No separate login.** It uses the YouTube session of Chrome's default profile, YouTube Premium
   included.
@@ -43,6 +44,10 @@
 - **No gaps.** Links for the next tracks are prepared ahead, so one song flows into the next.
 - **Radio** keeps playing similar songs after the last track of the queue.
 - **Media keys** and the macOS Now Playing widget.
+- **Accessible.** Every control is named for VoiceOver; Tab and the arrow keys move through the
+  panel, Space plays or pauses, Esc closes it and Cmd+F opens the search. With "Reduce
+  transparency" or "Increase contrast" turned on in macOS, the panel uses a solid background. Text and buttons are sized and colored to stay readable. With "Reduce
+  motion" the record of the playing track does not spin.
 
 The interface is in Ukrainian.
 
@@ -126,7 +131,7 @@ switches:
 | --- | --- |
 | `YTMUSIC_TRACE=1` | Prints timings of link preparation, loading and track ends to stderr: counts and durations only, never titles or cookies. |
 | `YTMUSIC_NO_BLUR=1` | Turns off the translucent panel background. |
-| `YTMUSIC_DEMO=<tab>` | Debug builds only: demo mode with invented data, no Chrome and no network. Tabs: `player`, `playlists`, `queue`, `likes`, `podcasts`. |
+| `YTMUSIC_DEMO=<tab>` | Debug builds only: demo mode with invented data, no Chrome and no network. Tabs: `playlists`, `queue`, `likes`, `podcasts`. |
 
 Tests marked `#[ignore]` talk to YouTube with your Chrome session; run one by name with
 `cargo test <name> -- --ignored`.
@@ -152,7 +157,7 @@ The icon is drawn by `scripts/make-icon.py` (needs Pillow). The screenshots come
 mode:
 
 ```bash
-for tab in player playlists queue likes podcasts; do
+for tab in playlists queue likes podcasts; do
   YTMUSIC_NO_BLUR=1 YTMUSIC_DEMO=$tab YTMUSIC_DEMO_SHOT=docs/screenshots/$tab.png cargo run
 done
 ```

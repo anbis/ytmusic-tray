@@ -2,14 +2,14 @@
 
 use egui::{Color32, Rect, Response, Sense, Ui, pos2, vec2};
 
-use super::player_view::artwork;
+use super::player_view::{artwork, record};
 use super::style::{self, Icon};
 use super::{Build, GENERATED_PREFIX, Load, More, PanelApp, Tab, TrackList};
 use crate::audio::player::Snapshot;
 use crate::core::{Command, ListKey};
 use crate::ytm::{Playlist, Track};
 
-const ROW: f32 = 52.0;
+const ROW: f32 = 60.0;
 const TABS: [(Tab, &str); 5] = [
     (Tab::Queue, "Черга"),
     (Tab::Playlists, "Плейлисти"),
@@ -56,7 +56,7 @@ fn forced() -> Option<Forced> {
 
 fn message(ui: &mut Ui, text: &str) {
     ui.add_space(28.0);
-    ui.vertical_centered(|ui| ui.label(egui::RichText::new(text).size(13.0).color(style::SECONDARY)));
+    ui.vertical_centered(|ui| ui.label(egui::RichText::new(text).size(14.0).color(style::SECONDARY)));
 }
 
 fn loading(ui: &mut Ui) {
@@ -67,7 +67,7 @@ fn loading(ui: &mut Ui) {
 fn error_with_retry(ui: &mut Ui, error: &str) -> bool {
     ui.add_space(20.0);
     ui.vertical_centered(|ui| {
-        ui.label(egui::RichText::new(error).size(12.5).color(style::SECONDARY));
+        ui.label(egui::RichText::new(error).size(13.5).color(style::SECONDARY));
         ui.add_space(6.0);
         ui.button("Повторити").clicked()
     })
@@ -75,17 +75,35 @@ fn error_with_retry(ui: &mut Ui, error: &str) -> bool {
 }
 
 /// A list row: square thumbnail, two lines of text, optional trailing text.
-fn row(ui: &mut Ui, thumb: Option<&str>, title: &str, sub: &str, trailing: &str, enabled: bool, highlighted: bool) -> Response {
+/// Whether a row is the current track, and if so whether it is playing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Now {
+    No,
+    Paused,
+    Playing,
+}
+
+fn row(ui: &mut Ui, thumb: Option<&str>, title: &str, sub: &str, trailing: &str, enabled: bool, now: Now) -> Response {
+    let highlighted = now != Now::No;
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, spoken_row(title, sub, trailing, enabled, highlighted)));
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
     if !ui.is_rect_visible(rect) {
         return response;
     }
+    style::focus_ring(ui, &response, rect.shrink(1.0), 6.0);
     if enabled && response.hovered() {
         ui.painter().rect_filled(rect, 6, style::hover_fill());
     }
-    let art = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 20.0), vec2(40.0, 40.0));
-    artwork(ui, art, thumb, 120, 4.0);
+    let art = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 22.0), vec2(44.0, 44.0));
+    if enabled && highlighted {
+        record(ui, art, thumb, record_rotation(ui, now == Now::Playing));
+    } else {
+        artwork(ui, art, thumb, 120, 4.0);
+    }
     if !enabled {
         ui.painter().rect_filled(art, 4, Color32::from_black_alpha(140));
     }
@@ -94,27 +112,60 @@ fn row(ui: &mut Ui, thumb: Option<&str>, title: &str, sub: &str, trailing: &str,
         (true, true) => (style::ACCENT, style::SECONDARY),
         (true, false) => (style::TEXT, style::SECONDARY),
     };
-    let left = art.right() + 10.0;
-    let trailing_width = if trailing.is_empty() { 0.0 } else { 52.0 };
+    let left = art.right() + 12.0;
+    let trailing = if enabled { trailing } else { "недоступно" };
+    let trailing_line = (!trailing.is_empty()).then(|| ui.painter().layout_no_wrap(trailing.to_string(), egui::FontId::proportional(12.5), sub_color));
+    let trailing_width = trailing_line.as_ref().map_or(0.0, |line| line.size().x + 12.0);
     let width = rect.right() - left - trailing_width - 6.0;
+    let title_line = style::line(ui, title, 14.5, title_color, width);
+    let sub_line = style::line(ui, sub, 12.5, sub_color, width);
+    let cut = title_line.elided || sub_line.elided;
     let painter = ui.painter();
-    painter.galley(pos2(left, rect.top() + 9.0), style::line(ui, title, 13.5, title_color, width), title_color);
-    painter.galley(pos2(left, rect.top() + 28.0), style::line(ui, sub, 11.5, sub_color, width), sub_color);
-    if !trailing.is_empty() {
-        painter.text(pos2(rect.right() - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, trailing, egui::FontId::monospace(11.0), sub_color);
+    painter.galley(pos2(left, rect.top() + 11.0), title_line, title_color);
+    painter.galley(pos2(left, rect.top() + 32.0), sub_line, sub_color);
+    if let Some(line) = trailing_line {
+        let at = pos2(rect.right() - 6.0 - line.size().x, rect.center().y - line.size().y / 2.0);
+        painter.galley(at, line, sub_color);
     }
-    response
+    if cut { response.on_hover_text(format!("{title}\n{sub}")) } else { response }
+}
+
+/// The record of the current track turns at 33⅓ rpm while it plays, 20 frames a second and only
+/// while it is drawn, and stops where it is when paused or with "Reduce motion".
+fn record_rotation(ui: &Ui, playing: bool) -> f32 {
+    const TURNS_PER_SECOND: f32 = 100.0 / 3.0 / 60.0;
+    let id = egui::Id::unique("record-rotation");
+    let mut rotation = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    if playing && !crate::shell::panel::prefers_reduced_motion() {
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        rotation = (rotation + dt * TURNS_PER_SECOND * std::f32::consts::TAU) % std::f32::consts::TAU;
+        ui.data_mut(|d| d.insert_temp(id, rotation));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    rotation
+}
+
+/// What VoiceOver reads for a list row.
+fn spoken_row(title: &str, sub: &str, trailing: &str, enabled: bool, highlighted: bool) -> String {
+    let mut parts: Vec<&str> = [title, sub, trailing].into_iter().filter(|part| !part.is_empty()).collect();
+    if highlighted {
+        parts.push("зараз грає");
+    }
+    if !enabled {
+        parts.push("недоступно");
+    }
+    parts.join(", ")
 }
 
 fn section_header(ui: &mut Ui, title: &str) {
     ui.add_space(12.0);
-    ui.label(egui::RichText::new(title).size(14.0).strong().color(style::TEXT));
+    ui.label(egui::RichText::new(title).size(15.0).strong().color(style::TEXT));
     ui.add_space(2.0);
 }
 
 fn playlist_rows<'a>(ui: &mut Ui, playlists: impl IntoIterator<Item = &'a Playlist>, actions: &mut Vec<Action>) {
     for playlist in playlists {
-        if row(ui, playlist.thumbnail.as_deref(), &playlist.title, &playlist.subtitle, "", true, false).clicked() {
+        if row(ui, playlist.thumbnail.as_deref(), &playlist.title, &playlist.subtitle, "", true, Now::No).clicked() {
             actions.push(Action::Open(playlist.clone()));
         }
     }
@@ -140,9 +191,9 @@ fn loaded<'a, T>(ui: &mut Ui, state: Option<&'a Load<T>>, retry: fn() -> Action,
     None
 }
 
-fn track_row(ui: &mut Ui, track: &Track, playing: bool) -> Response {
+fn track_row(ui: &mut Ui, track: &Track, now: Now) -> Response {
     let duration = track.duration.map(style::mmss).unwrap_or_default();
-    row(ui, track.thumbnail.as_deref(), &track.title, &track.artists, &duration, track.available, playing)
+    row(ui, track.thumbnail.as_deref(), &track.title, &track.artists, &duration, track.available, now)
 }
 
 fn is_current(snapshot: &Snapshot, track: &Track) -> bool {
@@ -166,7 +217,12 @@ fn tracks(ui: &mut Ui, key: &ListKey, state: Option<&Load<TrackList>>, empty: &s
         (None, Some(Load::Loaded(list))) if list.items.is_empty() => message(ui, empty),
         (None, Some(Load::Loaded(list))) => {
             for (index, track) in list.items.iter().enumerate() {
-                if track_row(ui, track, is_current(snapshot, track)).clicked() {
+                let now = match (is_current(snapshot, track), snapshot.playing) {
+                    (false, _) => Now::No,
+                    (true, false) => Now::Paused,
+                    (true, true) => Now::Playing,
+                };
+                if track_row(ui, track, now).clicked() {
                     actions.push(Action::Play(key.clone(), index));
                 }
             }
@@ -193,20 +249,28 @@ fn tracks(ui: &mut Ui, key: &ListKey, state: Option<&Load<TrackList>>, empty: &s
 impl PanelApp {
     pub(super) fn tabs(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
         ui.painter().rect_filled(rect, 8, Color32::from_white_alpha(16));
-        let segment = (width - 4.0) / TABS.len() as f32;
+        // Each tab is as wide as its label plus an equal share of the space left, so long labels
+        // keep clear of their neighbours.
+        let font = egui::FontId::proportional(13.0);
+        let label_widths: Vec<f32> = TABS.iter().map(|(_, label)| ui.painter().layout_no_wrap(label.to_string(), font.clone(), style::TEXT).size().x).collect();
+        let spare = ((width - 4.0 - label_widths.iter().sum::<f32>()) / TABS.len() as f32).max(0.0);
+        let mut left = rect.left() + 2.0;
         for (i, (tab, label)) in TABS.iter().enumerate() {
-            let cell = Rect::from_min_size(pos2(rect.left() + 2.0 + segment * i as f32, rect.top() + 2.0), vec2(segment, 26.0));
+            let cell = Rect::from_min_size(pos2(left, rect.top() + 2.0), vec2(label_widths[i] + spare, 32.0));
+            left = cell.right();
             let response = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click());
             let selected = self.tab == *tab;
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, *label));
+            style::focus_ring(ui, &response, cell, 6.0);
             if selected {
-                ui.painter().rect_filled(cell, 6, Color32::from_white_alpha(46));
+                ui.painter().rect_filled(cell, 6, Color32::from_white_alpha(90));
             } else if response.hovered() {
                 ui.painter().rect_filled(cell, 6, style::hover_fill());
             }
             let color = if selected { style::TEXT } else { style::SECONDARY };
-            ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, *label, egui::FontId::proportional(12.0), color);
+            ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), color);
             if response.clicked() {
                 if self.tab == *tab {
                     self.open_playlist = None;
@@ -224,7 +288,7 @@ impl PanelApp {
                     message(ui, "Черга порожня. Виберіть пісню в плейлистах, вподобаному або пошуку.");
                 }
                 for (index, track) in &snapshot.upcoming {
-                    if track_row(ui, track, false).clicked() {
+                    if track_row(ui, track, Now::No).clicked() {
                         actions.push(Action::Jump(*index));
                     }
                 }
@@ -237,10 +301,10 @@ impl PanelApp {
                     };
                     self.ensure_list(&key);
                     ui.horizontal(|ui| {
-                        if style::icon_button(ui, Icon::Back, 28.0, true).clicked() {
+                        if style::icon_button(ui, Icon::Back, 34.0, true, "Назад до списку").clicked() {
                             actions.push(Action::Back);
                         }
-                        ui.label(egui::RichText::new(&playlist.title).size(15.0).strong().color(style::TEXT));
+                        ui.label(egui::RichText::new(&playlist.title).size(16.0).strong().color(style::TEXT));
                     });
                     ui.add_space(4.0);
                     let empty = if playlist.podcast { "Тут немає епізодів." } else { "Плейлист порожній." };
@@ -255,10 +319,14 @@ impl PanelApp {
             Tab::Search => {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
+                        .id(egui::Id::unique("search-field"))
                         .hint_text("Пошук пісень")
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin::symmetric(10, 7)),
                 );
+                if std::mem::take(&mut self.focus_search) {
+                    field.request_focus();
+                }
                 if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     actions.push(Action::Search);
                 }
@@ -308,7 +376,7 @@ impl PanelApp {
     fn generated_section(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Згенеровано для вас").size(14.0).strong().color(style::TEXT));
+            ui.label(egui::RichText::new("Згенеровано для вас").size(15.0).strong().color(style::TEXT));
             if !self.generated.is_empty() && self.building != Build::Running {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Оновити").clicked() {
@@ -321,7 +389,7 @@ impl PanelApp {
             Build::Running => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(egui::RichText::new("Збираю плейлисти з нових пісень…").size(12.5).color(style::SECONDARY));
+                    ui.label(egui::RichText::new("Збираю плейлисти з нових пісень…").size(13.5).color(style::SECONDARY));
                 });
             }
             Build::Failed(error) => {
@@ -330,7 +398,7 @@ impl PanelApp {
                 }
             }
             Build::Idle if self.generated.is_empty() => {
-                ui.label(egui::RichText::new("Три плейлисти пісень, яких ви ще не вподобали, схожих на ваші вподобані.").size(12.0).color(style::SECONDARY));
+                ui.label(egui::RichText::new("Три плейлисти пісень, яких ви ще не вподобали, схожих на ваші вподобані.").size(13.0).color(style::SECONDARY));
                 if ui.button("Зібрати плейлисти").clicked() {
                     actions.push(Action::Generate);
                 }
@@ -382,5 +450,16 @@ impl PanelApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spoken_row;
+
+    #[test]
+    fn rows_read_out_title_artist_duration_and_state() {
+        assert_eq!(spoken_row("Sonne", "Grandma's Smuzi", "4:39", true, true), "Sonne, Grandma's Smuzi, 4:39, зараз грає");
+        assert_eq!(spoken_row("Мікс", "", "", false, false), "Мікс, недоступно");
     }
 }

@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSStatusItem, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSFloatingWindowLevel, NSNormalWindowLevel, NSVisualEffectState, NSVisualEffectView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowOrderingMode,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::NSPoint;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -46,6 +46,18 @@ pub fn install(handle: &impl HasWindowHandle, anchor: Option<Retained<NSStatusIt
 
 /// Puts a blurred, translucent material behind the egui drawing (design D9) and rounds the panel's
 /// corners. Returns false when it could not, and the panel then paints a solid background.
+/// Whether the owner asked macOS for less transparency or more contrast; the panel then keeps a
+/// solid background, read once at start.
+pub fn prefers_solid_background() -> bool {
+    let workspace = NSWorkspace::sharedWorkspace();
+    workspace.accessibilityDisplayShouldReduceTransparency() || workspace.accessibilityDisplayShouldIncreaseContrast()
+}
+
+/// Whether the owner turned on "Reduce motion": then nothing in the panel or the icon moves.
+pub fn prefers_reduced_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
 pub fn install_blur() -> bool {
     if std::env::var_os("YTMUSIC_NO_BLUR").is_some() {
         return false;
