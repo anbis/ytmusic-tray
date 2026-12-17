@@ -30,8 +30,8 @@ impl TrayState {
     /// The tooltip, also read out by VoiceOver.
     pub fn describe(&self) -> String {
         match (&self.track, self.playing) {
-            (Some((title, artists)), true) => format!("{}: грає «{title}», {artists}", crate::APP_NAME),
-            (Some((title, artists)), false) => format!("{}: пауза, «{title}», {artists}", crate::APP_NAME),
+            (Some((title, artists)), true) => crate::i18n::trf!("{}: грає «{title}», {artists}", "{}: playing “{title}”, {artists}", crate::APP_NAME),
+            (Some((title, artists)), false) => crate::i18n::trf!("{}: пауза, «{title}», {artists}", "{}: paused, “{title}”, {artists}", crate::APP_NAME),
             (None, _) => crate::APP_NAME.to_string(),
         }
     }
@@ -48,8 +48,8 @@ impl Tray {
         ctx: egui::Context,
         commands: tokio::sync::mpsc::UnboundedSender<Command>,
     ) -> Result<Self, String> {
-        let play_pause = MenuItem::new("Відтворити/Пауза", true, None);
-        let quit = MenuItem::new("Вийти", true, None);
+        let play_pause = MenuItem::new(crate::i18n::t("Відтворити/Пауза", "Play/Pause"), true, None);
+        let quit = MenuItem::new(crate::i18n::t("Вийти", "Quit"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&play_pause, &quit]).map_err(|e| e.to_string())?;
 

@@ -42,7 +42,12 @@ fn ahead(snapshot: &Snapshot) -> Vec<String> {
 
 const TICK: Duration = Duration::from_millis(250);
 
-const SESSION_ENDED: &str = "Сесія YouTube завершилась. Увійдіть у YouTube в Chrome і натисніть «Увійти через Chrome».";
+fn session_ended() -> &'static str {
+    crate::i18n::t(
+        "Сесія YouTube завершилась. Увійдіть у YouTube в Chrome і натисніть «Увійти через Chrome».",
+        "Your YouTube session has ended. Sign in to YouTube in Chrome and click “Sign in with Chrome”.",
+    )
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -178,7 +183,7 @@ fn build_generated(youtube: Arc<dyn YouTube>, session: Session) -> YtFuture<Vec<
             }
         }
         if playlists.is_empty() {
-            return Err(YtmError::Parse("немає вподобаних пісень, з яких можна зібрати плейлисти".into()));
+            return Err(YtmError::Parse(crate::i18n::t("немає вподобаних пісень, з яких можна зібрати плейлисти", "no liked songs to build playlists from").into()));
         }
         Ok(playlists)
     })
@@ -302,7 +307,7 @@ impl Core {
             SessionUpdate::Fresh(session) => self.session = Some(session),
             SessionUpdate::Ended => {
                 if self.session.take().is_some() {
-                    self.emit(Event::SignedOut(Some(SESSION_ENDED.into())));
+                    self.emit(Event::SignedOut(Some(session_ended().into())));
                 }
             }
         }
@@ -409,7 +414,7 @@ impl Core {
             match effect {
                 Effect::Changed => changed = true,
                 Effect::Failed(title, reason) => {
-                    self.emit(Event::TrackFailed(format!("Не вдалося відтворити «{title}»: {reason}")));
+                    self.emit(Event::TrackFailed(crate::i18n::trf!("Не вдалося відтворити «{title}»: {reason}", "Could not play “{title}”: {reason}")));
                 }
                 Effect::Load(request) => {
                     let load = self.deps.loader.load(request.track.clone(), self.session.clone());
@@ -822,7 +827,7 @@ pub(crate) mod tests {
         let result: Result<(), _> = core.with_session(|_| async { Err(YtmError::SignedOut) }).await;
         assert_eq!(result, Err(YtmError::SignedOut));
         assert!(core.session.is_none());
-        assert_eq!(events.try_recv().unwrap(), Event::SignedOut(Some(SESSION_ENDED.into())));
+        assert_eq!(events.try_recv().unwrap(), Event::SignedOut(Some(session_ended().into())));
     }
 
     #[tokio::test]

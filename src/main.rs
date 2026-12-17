@@ -2,6 +2,7 @@ mod audio;
 mod core;
 mod demo;
 mod extract;
+mod i18n;
 mod media_keys;
 mod private_fs;
 mod session;

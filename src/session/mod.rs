@@ -35,15 +35,18 @@ impl std::fmt::Debug for Session {
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum SessionError {
-    #[error("у Chrome немає сесії YouTube; спершу увійдіть у YouTube в Chrome")]
+    #[error("{}", crate::i18n::t("у Chrome немає сесії YouTube; спершу увійдіть у YouTube в Chrome", "Chrome has no YouTube session; sign in to YouTube in Chrome first"))]
     NoYoutubeSession,
-    #[error("доступ до cookies Chrome заборонено")]
+    #[error("{}", crate::i18n::t("доступ до cookies Chrome заборонено", "access to Chrome's cookies was denied"))]
     AccessDenied,
     /// macOS privacy protection keeps the app out of Chrome's data folder (an app bundle has no
     /// access the terminal had); the owner grants Full Disk Access once.
-    #[error("macOS не дає застосунку доступу до даних Chrome. Відкрийте налаштування й перетягніть значок нижче в список «Повний доступ до диска», тоді знову натисніть «Увійти через Chrome».")]
+    #[error("{}", crate::i18n::t(
+        "macOS не дає застосунку доступу до даних Chrome. Відкрийте налаштування й перетягніть значок нижче в список «Повний доступ до диска», тоді знову натисніть «Увійти через Chrome».",
+        "macOS keeps the app out of Chrome's data. Open Settings, drag the icon below into the Full Disk Access list, then click “Sign in with Chrome” again."
+    ))]
     PrivacyBlocked,
-    #[error("не вдалося прочитати cookies Chrome: {0}")]
+    #[error("{what}: {0}", what = crate::i18n::t("не вдалося прочитати cookies Chrome", "could not read Chrome's cookies"))]
     Other(String),
 }
 

@@ -47,6 +47,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>${name}</string>
     <key>CFBundleDisplayName</key>
     <string>${name}</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>uk</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>uk</string>
+        <string>en</string>
+    </array>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleExecutable</key>

@@ -14,13 +14,13 @@ pub fn subprocess_path() -> String {
 /// The tool's real file, if this user or root owns it and nobody else can change it: the tool
 /// receives the session's cookies.
 pub fn trusted_tool(name: &str, path: &str) -> Result<PathBuf, String> {
-    let found = find_in_path(name, path).ok_or_else(|| format!("{name} не встановлено"))?;
+    let found = find_in_path(name, path).ok_or_else(|| crate::i18n::trf!("{name} не встановлено", "{name} is not installed"))?;
     let real = found.canonicalize().map_err(|e| e.to_string())?;
     let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     if (meta.uid() != uid && meta.uid() != 0) || meta.mode() & 0o022 != 0 {
-        return Err(format!("{name} може змінювати інший користувач ({}); перевстановіть його", real.display()));
+        return Err(crate::i18n::trf!("{name} може змінювати інший користувач ({}); перевстановіть його", "{name} can be changed by another user ({}); reinstall it", real.display()));
     }
     Ok(real)
 }

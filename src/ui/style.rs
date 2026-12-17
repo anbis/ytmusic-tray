@@ -60,6 +60,10 @@ pub enum Icon {
     Back,
     Heart,
     HeartFilled,
+    Queue,
+    Note,
+    Microphone,
+    Search,
 }
 
 /// Outline of a heart around `center`, `size` wide, from the classic parametric curve.
@@ -139,6 +143,59 @@ pub fn paint_icon(painter: &Painter, icon: Icon, r: Rect, color: Color32) {
                 painter.line_segment([*a, points[(i + 1) % points.len()]], Stroke::new(width, color));
                 painter.circle_filled(*a, width / 2.0, color);
             }
+        }
+        Icon::Queue => {
+            // Three lines of a list, the first one marked as playing.
+            let stroke = Stroke::new(1.6, color);
+            for (i, y) in [0.2, 0.5, 0.8].into_iter().enumerate() {
+                let y = r.top() + h * y;
+                let start = if i == 0 { r.left() + w * 0.38 } else { r.left() + w * 0.05 };
+                painter.line_segment([pos2(start, y), pos2(r.right() - w * 0.05, y)], stroke);
+            }
+            let y = r.top() + h * 0.2;
+            triangle(painter, pos2(r.left() + w * 0.05, y - h * 0.15), pos2(r.left() + w * 0.05, y + h * 0.15), pos2(r.left() + w * 0.28, y), color);
+        }
+        Icon::Note => {
+            // Two notes joined by a beam.
+            let stroke = Stroke::new(1.6, color);
+            let heads = [pos2(r.left() + w * 0.22, r.bottom() - h * 0.2), pos2(r.right() - w * 0.18, r.bottom() - h * 0.3)];
+            let radius = w * 0.15;
+            for head in heads {
+                painter.circle_filled(head, radius, color);
+            }
+            let (left, right) = (heads[0].x + radius * 0.85, heads[1].x + radius * 0.85);
+            painter.line_segment([pos2(left, heads[0].y), pos2(left, r.top() + h * 0.2)], stroke);
+            painter.line_segment([pos2(right, heads[1].y), pos2(right, r.top() + h * 0.08)], stroke);
+            painter.add(Shape::convex_polygon(
+                vec![pos2(left, r.top() + h * 0.2), pos2(right, r.top() + h * 0.08), pos2(right, r.top() + h * 0.24), pos2(left, r.top() + h * 0.36)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Microphone => {
+            let stroke = Stroke::new(1.6, color);
+            let head = Rect::from_center_size(pos2(r.center().x, r.top() + h * 0.3), vec2(w * 0.36, h * 0.58));
+            painter.rect_stroke(head, w * 0.18, stroke, egui::StrokeKind::Middle);
+            // The holder: the lower half of a circle around the head, a stem and a foot.
+            let centre = pos2(r.center().x, r.top() + h * 0.42);
+            let radius = w * 0.32;
+            let arc: Vec<_> = (0..=12)
+                .map(|i| {
+                    let a = i as f32 / 12.0 * std::f32::consts::PI;
+                    centre + vec2(radius * a.cos(), radius * a.sin())
+                })
+                .collect();
+            painter.add(Shape::line(arc, stroke));
+            painter.line_segment([pos2(r.center().x, centre.y + radius), pos2(r.center().x, r.bottom())], stroke);
+            painter.line_segment([pos2(r.center().x - w * 0.2, r.bottom()), pos2(r.center().x + w * 0.2, r.bottom())], stroke);
+        }
+        Icon::Search => {
+            let stroke = Stroke::new(1.8, color);
+            let centre = pos2(r.left() + w * 0.42, r.top() + h * 0.42);
+            let radius = w * 0.3;
+            painter.circle_stroke(centre, radius, stroke);
+            let d = std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([centre + vec2(radius * d, radius * d), pos2(r.right() - w * 0.05, r.bottom() - h * 0.05)], Stroke::new(2.2, color));
         }
         Icon::Back => {
             let stroke = Stroke::new(2.0, color);

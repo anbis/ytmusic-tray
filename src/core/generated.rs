@@ -65,9 +65,9 @@ pub fn title(seeds: &[Track]) -> String {
         }
     }
     match artists.as_slice() {
-        [] => "Нові пісні для вас".into(),
-        [one] => format!("Схоже на {one}"),
-        [one, two, ..] => format!("Схоже на {one}, {two}"),
+        [] => crate::i18n::t("Нові пісні для вас", "New songs for you").into(),
+        [one] => crate::i18n::trf!("Схоже на {one}", "Like {one}"),
+        [one, two, ..] => crate::i18n::trf!("Схоже на {one}, {two}", "Like {one}, {two}"),
     }
 }
 

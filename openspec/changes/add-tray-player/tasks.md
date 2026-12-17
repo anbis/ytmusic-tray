@@ -62,6 +62,7 @@
 - [x] 7.8 Playlists tab shows recommended shelves after the library (own Loading/Failed+Retry state); a recommended playlist opens and plays; verify on the owner's account
 - [ ] 7.9 Heart in the player: like/unlike the current track through the Core, Likes list follows, revert and toast on failure; local journal `~/Library/Application Support/ytmusic-tray/likes.jsonl` (id, title, artists, liked/unliked, time); verify on the owner's account
 - [ ] 7.10 Ukrainian interface: all app texts in Ukrainian, `hl=uk` for library and home (parsers of track lists and search keep `hl=en`, their bylines are parsed by English words); verify the tabs fit
+- [x] 7.13 English interface when Ukrainian is not the first language of macOS (all texts in pairs, YouTube's shown texts in the same language, `CFBundleLocalizations` uk/en) and icon-only tabs with their names as tooltips; verify with the app's language set to English
 - [x] 7.12 Accessibility (asked for by the owner on 2026-12-17): hand-drawn controls named for VoiceOver (buttons, tabs with their selected state, rows with title/artist/duration/"зараз грає", sliders with their read-out value and Increment/Decrement), keyboard focus ring, arrow keys on the sliders, Space/Esc/Cmd+F, tooltips with the full text of cut titles, solid background under "Reduce transparency"/"Increase contrast"; verify with VoiceOver on
 - [x] 7.11 "Згенеровано для вас" section at the top of Playlists: build/refresh button, Loading/Failed+Retry, the three playlists open and play; verify on the owner's account
 

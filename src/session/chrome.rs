@@ -29,11 +29,11 @@ type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 pub fn read() -> Result<Vec<SessionCookie>, SessionError> {
     let password = security_framework::passwords::get_generic_password(SERVICE, ACCOUNT).map_err(|e| match e.code() {
         ERR_SEC_USER_CANCELED | ERR_SEC_AUTH_FAILED => SessionError::AccessDenied,
-        ERR_SEC_ITEM_NOT_FOUND => SessionError::Other("у Зв'язці ключів немає ключа Chrome; відкрийте Chrome хоча б раз".into()),
+        ERR_SEC_ITEM_NOT_FOUND => SessionError::Other(crate::i18n::t("у Зв'язці ключів немає ключа Chrome; відкрийте Chrome хоча б раз", "Chrome's key is not in the Keychain; open Chrome at least once").into()),
         _ => classify(e),
     })?;
     let key = derive_key(&password);
-    let path = cookie_db().ok_or_else(|| SessionError::Other("не знайдено домашню папку".into()))?;
+    let path = cookie_db().ok_or_else(|| SessionError::Other(crate::i18n::t("не знайдено домашню папку", "home folder not found").into()))?;
     let connection = open_read_only(&path).map_err(classify)?;
     read_rows(&connection, &key).map_err(classify)
 }

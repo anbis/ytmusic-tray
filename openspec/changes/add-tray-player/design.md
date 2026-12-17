@@ -235,6 +235,14 @@ forwards `MediaControlEvent` into the Command channel. Core pushes metadata (tit
   becomes a record (dark disc with grooves, the cover as a round label drawn as one textured fan)
   that turns at 33⅓ rpm, 20 frames a second, only while that row is drawn; it stops where it is
   when paused. With "Reduce motion" on it never turns.
+- Language (owner, 2026-12-17): Ukrainian when it is the first language macOS gives the app
+  (`NSLocale.preferredLanguages`, which follows a per-app language too), English otherwise. Every
+  text is a Ukrainian–English pair in the code (`i18n::t`, `trf!`), no resource files; the bundle
+  declares `uk` and `en` so macOS offers the choice per app. YouTube's own shown texts (library,
+  home) are asked for in the same language; parsed lists stay `hl=en`. Tests read Ukrainian.
+- Tabs are icons without labels (queue, note, heart, microphone, magnifier), drawn in egui like
+  the other controls, in equal cells; the tab's name shows as a tooltip on hover and is what
+  VoiceOver reads.
 - Readability (owner, 2026-12-17): text at 12.5–16 pt, rows 60 pt, buttons 34–40 pt; secondary
   text 7.5:1, unavailable tracks 3.8:1 with "недоступно" written out; the playing track has bars
   as a record as well as the accent color; tabs are as wide as their labels; the translucent

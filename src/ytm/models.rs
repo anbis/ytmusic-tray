@@ -39,13 +39,13 @@ pub struct Page<T> {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum YtmError {
-    #[error("вихід з акаунта")]
+    #[error("{}", crate::i18n::t("вихід з акаунта", "signed out"))]
     SignedOut,
-    #[error("помилка мережі: {0}")]
+    #[error("{what}: {0}", what = crate::i18n::t("помилка мережі", "network error"))]
     Network(String),
-    #[error("YouTube відповів HTTP {0}: {1}")]
+    #[error("{what} HTTP {0}: {1}", what = crate::i18n::t("YouTube відповів", "YouTube answered"))]
     Http(u16, String),
-    #[error("не вдалося розібрати відповідь YouTube: {0}")]
+    #[error("{what}: {0}", what = crate::i18n::t("не вдалося розібрати відповідь YouTube", "could not read YouTube's answer"))]
     Parse(String),
 }
 

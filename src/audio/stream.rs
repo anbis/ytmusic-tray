@@ -105,7 +105,7 @@ impl StreamBuffer {
         match (&state.failed, state.total) {
             (Some(error), _) => Err(error.clone()),
             (None, Some(total)) => Ok(total),
-            (None, None) => Err("аудіо не надійшло вчасно".into()),
+            (None, None) => Err(crate::i18n::t("аудіо не надійшло вчасно", "audio did not arrive in time").into()),
         }
     }
 }
@@ -205,7 +205,7 @@ async fn download(
                     None => return fail(&shared, "stream link expired and could not be renewed"),
                 }
             }
-            Fetch::Forbidden => return fail(&shared, "посилання на потік відхилено двічі"),
+            Fetch::Forbidden => return fail(&shared, crate::i18n::t("посилання на потік відхилено двічі", "the stream link was refused twice")),
             Fetch::Error(error) => {
                 failures += 1;
                 if failures >= RETRIES {
@@ -261,7 +261,7 @@ impl Read for StreamReader {
                 crate::trace::trace!("audio read waited {} ms for chunk {index}", waited.elapsed().as_millis());
             }
             if timeout.timed_out() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "завантаження аудіо зупинилось"));
+                return Err(io::Error::new(io::ErrorKind::TimedOut, crate::i18n::t("завантаження аудіо зупинилось", "audio download stalled")));
             }
             state = next;
         }

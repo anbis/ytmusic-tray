@@ -92,7 +92,7 @@ impl PanelApp {
         let heart = Rect::from_center_size(egui::pos2(controls.left() - 4.0 - HEART / 2.0, row.center().y), vec2(HEART, HEART));
         let (title, sub) = match &snapshot.current {
             Some(track) => (track.title.clone(), subtitle(track)),
-            None => ("Нічого не грає".to_string(), "Виберіть пісню нижче".to_string()),
+            None => (crate::i18n::t("Нічого не грає", "Nothing playing").to_string(), crate::i18n::t("Виберіть пісню нижче", "Pick a song below").to_string()),
         };
         let text_left = art.right() + 10.0;
         let text_width = heart.left() - 4.0 - text_left;
@@ -105,7 +105,7 @@ impl PanelApp {
         painter.galley(egui::pos2(text_left, row.top() + 28.0), sub_line, style::SECONDARY);
         let text_rect = Rect::from_min_max(egui::pos2(text_left, row.top()), egui::pos2(text_left + text_width, row.bottom()));
         let now_playing = ui.interact(text_rect, ui.scope_id().with("now-playing"), Sense::hover());
-        let spoken = if idle { title.clone() } else { format!("Зараз грає: {title}, {sub}") };
+        let spoken = if idle { title.clone() } else { crate::i18n::trf!("Зараз грає: {title}, {sub}", "Now playing: {title}, {sub}") };
         now_playing.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
         if cut {
             now_playing.on_hover_text(format!("{title}\n{sub}"));
@@ -123,7 +123,7 @@ impl PanelApp {
     fn heart(&mut self, ui: &mut Ui, track: &Track, rect: Rect) {
         let liked = self.is_liked(track);
         let response = ui.interact(rect, ui.scope_id().with("heart"), Sense::click());
-        let label = if liked { "Прибрати з вподобаного" } else { "Вподобати" };
+        let label = if liked { crate::i18n::t("Прибрати з вподобаного", "Remove from liked") } else { crate::i18n::t("Вподобати", "Like") };
         style::name_button(ui, &response, label);
         style::focus_ring(ui, &response, rect.shrink(2.0), HEART / 2.0);
         if response.hovered() {
@@ -138,14 +138,14 @@ impl PanelApp {
 
     fn transport(&mut self, ui: &mut Ui, snapshot: &Snapshot, side: f32, main: f32, idle: bool) {
         ui.spacing_mut().item_spacing.x = 0.0;
-        if style::icon_button(ui, Icon::Previous, side, !idle, "Попередня").clicked() {
+        if style::icon_button(ui, Icon::Previous, side, !idle, crate::i18n::t("Попередня", "Previous")).clicked() {
             self.send(Command::Previous);
         }
-        let (icon, label) = if snapshot.playing { (Icon::Pause, "Пауза") } else { (Icon::Play, "Грати") };
+        let (icon, label) = if snapshot.playing { (Icon::Pause, crate::i18n::t("Пауза", "Pause")) } else { (Icon::Play, crate::i18n::t("Грати", "Play")) };
         if style::icon_button(ui, icon, main, !idle, label).clicked() {
             self.send(Command::TogglePlayPause);
         }
-        if style::icon_button(ui, Icon::Next, side, !snapshot.upcoming.is_empty(), "Наступна").clicked() {
+        if style::icon_button(ui, Icon::Next, side, !snapshot.upcoming.is_empty(), crate::i18n::t("Наступна", "Next")).clicked() {
             self.send(Command::Next);
         }
     }
@@ -165,8 +165,8 @@ impl PanelApp {
             ui.painter().text(left.left_center(), egui::Align2::LEFT_CENTER, style::mmss(shown), font.clone(), style::SECONDARY);
             let seek_w = width - elapsed_w - remaining_w - icon - volume_w - 4.0 * gap;
             let step = if duration.is_zero() { 0.0 } else { 5.0 / duration.as_secs_f32() };
-            let spoken = if duration.is_zero() { String::from("--:--") } else { format!("{} з {}", style::mmss(shown), style::mmss(duration)) };
-            let access = SliderAccess { label: "Позиція в треку", spoken, step };
+            let spoken = if duration.is_zero() { String::from("--:--") } else { crate::i18n::trf!("{} з {}", "{} of {}", style::mmss(shown), style::mmss(duration)) };
+            let access = SliderAccess { label: crate::i18n::t("Позиція в треку", "Position in track"), spoken, step };
             let (response, pointer, keyed) = style::thin_slider(ui, self.seeking.unwrap_or(value), seek_w, enabled, access);
             if let Some(fraction) = pointer {
                 self.seeking = Some(fraction);
@@ -183,7 +183,7 @@ impl PanelApp {
             let (speaker, _) = ui.allocate_exact_size(vec2(icon, 20.0), Sense::hover());
             style::paint_icon(ui.painter(), Icon::Volume, Rect::from_center_size(speaker.center(), vec2(icon, icon)), style::SECONDARY);
             let volume = self.volume.unwrap_or(snapshot.volume);
-            let access = SliderAccess { label: "Гучність", spoken: format!("{}%", (volume * 100.0).round()), step: 0.05 };
+            let access = SliderAccess { label: crate::i18n::t("Гучність", "Volume"), spoken: format!("{}%", (volume * 100.0).round()), step: 0.05 };
             let (response, pointer, keyed) = style::thin_slider(ui, volume, volume_w, true, access);
             if let Some(volume) = keyed {
                 self.send(Command::SetVolume(volume));

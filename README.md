@@ -44,6 +44,9 @@
 - **No gaps.** Links for the next tracks are prepared ahead, so one song flows into the next.
 - **Radio** keeps playing similar songs after the last track of the queue.
 - **Media keys** and the macOS Now Playing widget.
+- **Ukrainian or English.** The interface is in Ukrainian when Ukrainian comes first among the
+  languages set in macOS (or chosen for the app in System Settings, General, Language & Region),
+  in English otherwise. Library and home texts from YouTube follow the same language.
 - **Accessible.** Every control is named for VoiceOver; Tab and the arrow keys move through the
   panel, Space plays or pauses, Esc closes it and Cmd+F opens the search. With "Reduce
   transparency" or "Increase contrast" turned on in macOS, the panel uses a solid background. Text and buttons are sized and colored to stay readable. With "Reduce
@@ -131,6 +134,7 @@ switches:
 | --- | --- |
 | `YTMUSIC_TRACE=1` | Prints timings of link preparation, loading and track ends to stderr: counts and durations only, never titles or cookies. |
 | `YTMUSIC_NO_BLUR=1` | Turns off the translucent panel background. |
+| `YTMUSIC_LANG=uk\|en` | Interface language instead of the one set in macOS; for screenshots in either language. |
 | `YTMUSIC_DEMO=<tab>` | Debug builds only: demo mode with invented data, no Chrome and no network. Tabs: `playlists`, `queue`, `likes`, `podcasts`. |
 
 Tests marked `#[ignore]` talk to YouTube with your Chrome session; run one by name with

@@ -46,7 +46,7 @@ fn drag_tile(ui: &mut egui::Ui, bundle: &std::path::Path) {
         .sense(egui::Sense::drag());
     let response = ui.add(icon);
     ui.label(egui::RichText::new(crate::APP_NAME).color(style::TEXT));
-    ui.label(egui::RichText::new("перетягніть у список").small().color(style::SECONDARY));
+    ui.label(egui::RichText::new(crate::i18n::t("перетягніть у список", "drag into the list")).small().color(style::SECONDARY));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
@@ -321,7 +321,7 @@ impl PanelApp {
     fn on_liked(&mut self, track: Track, liked: bool, result: Result<(), String>) {
         if let Err(error) = result {
             self.liked.insert(track.video_id.clone(), !liked);
-            self.toast = Some((format!("Не вдалося змінити вподобання: {error}"), Instant::now()));
+            self.toast = Some((crate::i18n::trf!("Не вдалося змінити вподобання: {error}", "Could not change the like: {error}"), Instant::now()));
             return;
         }
         let Some(Load::Loaded(list)) = self.lists.get_mut(&ListKey::Liked) else { return };
@@ -356,7 +356,7 @@ impl PanelApp {
             ui.add_space(200.0);
             ui.label(egui::RichText::new(crate::APP_NAME).size(20.0).strong().color(style::TEXT));
             ui.add_space(16.0);
-            if ui.button("Увійти через Chrome").clicked() {
+            if ui.button(crate::i18n::t("Увійти через Chrome", "Sign in with Chrome")).clicked() {
                 self.auth = Auth::Checking;
                 self.send(Command::SignIn);
             }
@@ -365,7 +365,7 @@ impl PanelApp {
                 ui.label(egui::RichText::new(&reason).color(style::SECONDARY));
                 if reason == SessionError::PrivacyBlocked.to_string() {
                     ui.add_space(8.0);
-                    if ui.button("Відкрити налаштування").clicked() {
+                    if ui.button(crate::i18n::t("Відкрити налаштування", "Open Settings")).clicked() {
                         let _ = std::process::Command::new("/usr/bin/open").arg(FULL_DISK_ACCESS_PANE).spawn();
                     }
                     if let Some(bundle) = own_bundle() {
@@ -379,8 +379,8 @@ impl PanelApp {
 
     fn missing_tools_screen(&self, ui: &mut egui::Ui) {
         ui.add_space(24.0);
-        ui.heading("Бракує програм");
-        ui.label("Встановіть їх через Homebrew і перезапустіть застосунок:");
+        ui.heading(crate::i18n::t("Бракує програм", "Missing tools"));
+        ui.label(crate::i18n::t("Встановіть їх через Homebrew і перезапустіть застосунок:", "Install them with Homebrew and restart the app:"));
         for tool in &self.missing_tools {
             ui.monospace(tools::install_command(tool));
         }

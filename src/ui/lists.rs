@@ -10,12 +10,13 @@ use crate::core::{Command, ListKey};
 use crate::ytm::{Playlist, Track};
 
 const ROW: f32 = 60.0;
-const TABS: [(Tab, &str); 5] = [
-    (Tab::Queue, "Черга"),
-    (Tab::Playlists, "Плейлисти"),
-    (Tab::Likes, "Вподобане"),
-    (Tab::Podcasts, "Подкасти"),
-    (Tab::Search, "Пошук"),
+/// Each tab with its Ukrainian and English label and its icon.
+const TABS: [(Tab, &str, &str, Icon); 5] = [
+    (Tab::Queue, "Черга", "Queue", Icon::Queue),
+    (Tab::Playlists, "Плейлисти", "Playlists", Icon::Note),
+    (Tab::Likes, "Вподобане", "Liked", Icon::Heart),
+    (Tab::Podcasts, "Подкасти", "Podcasts", Icon::Microphone),
+    (Tab::Search, "Пошук", "Search", Icon::Search),
 ];
 
 /// What the user did while the lists were drawn; applied afterwards, when `self` is free again.
@@ -69,7 +70,7 @@ fn error_with_retry(ui: &mut Ui, error: &str) -> bool {
     ui.vertical_centered(|ui| {
         ui.label(egui::RichText::new(error).size(13.5).color(style::SECONDARY));
         ui.add_space(6.0);
-        ui.button("Повторити").clicked()
+        ui.button(crate::i18n::t("Повторити", "Retry")).clicked()
     })
     .inner
 }
@@ -113,7 +114,7 @@ fn row(ui: &mut Ui, thumb: Option<&str>, title: &str, sub: &str, trailing: &str,
         (true, false) => (style::TEXT, style::SECONDARY),
     };
     let left = art.right() + 12.0;
-    let trailing = if enabled { trailing } else { "недоступно" };
+    let trailing = if enabled { trailing } else { crate::i18n::t("недоступно", "unavailable") };
     let trailing_line = (!trailing.is_empty()).then(|| ui.painter().layout_no_wrap(trailing.to_string(), egui::FontId::proportional(12.5), sub_color));
     let trailing_width = trailing_line.as_ref().map_or(0.0, |line| line.size().x + 12.0);
     let width = rect.right() - left - trailing_width - 6.0;
@@ -149,10 +150,10 @@ fn record_rotation(ui: &Ui, playing: bool) -> f32 {
 fn spoken_row(title: &str, sub: &str, trailing: &str, enabled: bool, highlighted: bool) -> String {
     let mut parts: Vec<&str> = [title, sub, trailing].into_iter().filter(|part| !part.is_empty()).collect();
     if highlighted {
-        parts.push("зараз грає");
+        parts.push(crate::i18n::t("зараз грає", "now playing"));
     }
     if !enabled {
-        parts.push("недоступно");
+        parts.push(crate::i18n::t("недоступно", "unavailable"));
     }
     parts.join(", ")
 }
@@ -176,7 +177,7 @@ fn loaded<'a, T>(ui: &mut Ui, state: Option<&'a Load<T>>, retry: fn() -> Action,
     match (forced(), state) {
         (Some(Forced::Loading), _) | (None, None | Some(Load::Loading)) => loading(ui),
         (Some(Forced::Error), _) => {
-            if error_with_retry(ui, "Примусова помилка (YTMUSIC_FORCE_STATE)") {
+            if error_with_retry(ui, crate::i18n::t("Примусова помилка (YTMUSIC_FORCE_STATE)", "Forced error (YTMUSIC_FORCE_STATE)")) {
                 actions.push(retry());
             }
         }
@@ -204,7 +205,7 @@ fn tracks(ui: &mut Ui, key: &ListKey, state: Option<&Load<TrackList>>, empty: &s
     match (forced(), state) {
         (Some(Forced::Loading), _) | (None, None | Some(Load::Loading)) => loading(ui),
         (Some(Forced::Error), _) => {
-            if error_with_retry(ui, "Примусова помилка (YTMUSIC_FORCE_STATE)") {
+            if error_with_retry(ui, crate::i18n::t("Примусова помилка (YTMUSIC_FORCE_STATE)", "Forced error (YTMUSIC_FORCE_STATE)")) {
                 actions.push(Action::Retry(key.clone()));
             }
         }
@@ -247,22 +248,18 @@ fn tracks(ui: &mut Ui, key: &ListKey, state: Option<&Load<TrackList>>, empty: &s
 }
 
 impl PanelApp {
+    /// Icons only, in equal cells; each tab's name is its tooltip and what VoiceOver reads.
     pub(super) fn tabs(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, 8, Color32::from_white_alpha(16));
-        // Each tab is as wide as its label plus an equal share of the space left, so long labels
-        // keep clear of their neighbours.
-        let font = egui::FontId::proportional(13.0);
-        let label_widths: Vec<f32> = TABS.iter().map(|(_, label)| ui.painter().layout_no_wrap(label.to_string(), font.clone(), style::TEXT).size().x).collect();
-        let spare = ((width - 4.0 - label_widths.iter().sum::<f32>()) / TABS.len() as f32).max(0.0);
-        let mut left = rect.left() + 2.0;
-        for (i, (tab, label)) in TABS.iter().enumerate() {
-            let cell = Rect::from_min_size(pos2(left, rect.top() + 2.0), vec2(label_widths[i] + spare, 32.0));
-            left = cell.right();
-            let response = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click());
+        let cell_width = (width - 4.0) / TABS.len() as f32;
+        for (i, (tab, uk, en, icon)) in TABS.iter().enumerate() {
+            let label = crate::i18n::t(uk, en);
+            let cell = Rect::from_min_size(pos2(rect.left() + 2.0 + i as f32 * cell_width, rect.top() + 2.0), vec2(cell_width, 36.0));
+            let response = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).on_hover_text(label);
             let selected = self.tab == *tab;
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, *label));
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
             style::focus_ring(ui, &response, cell, 6.0);
             if selected {
                 ui.painter().rect_filled(cell, 6, Color32::from_white_alpha(90));
@@ -270,7 +267,7 @@ impl PanelApp {
                 ui.painter().rect_filled(cell, 6, style::hover_fill());
             }
             let color = if selected { style::TEXT } else { style::SECONDARY };
-            ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), color);
+            style::paint_icon(ui.painter(), *icon, Rect::from_center_size(cell.center(), vec2(18.0, 18.0)), color);
             if response.clicked() {
                 if self.tab == *tab {
                     self.open_playlist = None;
@@ -285,7 +282,7 @@ impl PanelApp {
         match self.tab {
             Tab::Queue => {
                 if snapshot.upcoming.is_empty() {
-                    message(ui, "Черга порожня. Виберіть пісню в плейлистах, вподобаному або пошуку.");
+                    message(ui, crate::i18n::t("Черга порожня. Виберіть пісню в плейлистах, вподобаному або пошуку.", "The queue is empty. Pick a song in Playlists, Liked or Search."));
                 }
                 for (index, track) in &snapshot.upcoming {
                     if track_row(ui, track, Now::No).clicked() {
@@ -301,26 +298,26 @@ impl PanelApp {
                     };
                     self.ensure_list(&key);
                     ui.horizontal(|ui| {
-                        if style::icon_button(ui, Icon::Back, 34.0, true, "Назад до списку").clicked() {
+                        if style::icon_button(ui, Icon::Back, 34.0, true, crate::i18n::t("Назад до списку", "Back to the list")).clicked() {
                             actions.push(Action::Back);
                         }
                         ui.label(egui::RichText::new(&playlist.title).size(16.0).strong().color(style::TEXT));
                     });
                     ui.add_space(4.0);
-                    let empty = if playlist.podcast { "Тут немає епізодів." } else { "Плейлист порожній." };
+                    let empty = if playlist.podcast { crate::i18n::t("Тут немає епізодів.", "No episodes here.") } else { crate::i18n::t("Плейлист порожній.", "This playlist is empty.") };
                     tracks(ui, &key, self.lists.get(&key), empty, snapshot, &mut actions);
                 }
                 None => self.library_list(ui, self.tab == Tab::Podcasts, &mut actions),
             },
             Tab::Likes => {
                 self.ensure_list(&ListKey::Liked);
-                tracks(ui, &ListKey::Liked, self.lists.get(&ListKey::Liked), "Вподобаних пісень поки немає.", snapshot, &mut actions);
+                tracks(ui, &ListKey::Liked, self.lists.get(&ListKey::Liked), crate::i18n::t("Вподобаних пісень поки немає.", "No liked songs yet."), snapshot, &mut actions);
             }
             Tab::Search => {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .id(egui::Id::unique("search-field"))
-                        .hint_text("Пошук пісень")
+                        .hint_text(crate::i18n::t("Пошук пісень", "Search songs"))
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin::symmetric(10, 7)),
                 );
@@ -332,7 +329,7 @@ impl PanelApp {
                 }
                 ui.add_space(6.0);
                 if let Some(key) = self.searched.clone() {
-                    tracks(ui, &key, self.lists.get(&key), "Нічого не знайдено.", snapshot, &mut actions);
+                    tracks(ui, &key, self.lists.get(&key), crate::i18n::t("Нічого не знайдено.", "Nothing found."), snapshot, &mut actions);
                 }
             }
         }
@@ -351,7 +348,7 @@ impl PanelApp {
         let own: Vec<&Playlist> = library.into_iter().flatten().filter(|p| p.podcast == podcasts).collect();
         if podcasts {
             if library.is_some() && own.is_empty() || forced() == Some(Forced::Empty) {
-                message(ui, "Подкастів поки немає.");
+                message(ui, crate::i18n::t("Подкастів поки немає.", "No podcasts yet."));
             }
             playlist_rows(ui, own, actions);
             return;
@@ -359,7 +356,7 @@ impl PanelApp {
         let shelves = loaded(ui, self.home.as_ref(), || Action::RetryHome, actions);
         let has_shelves = shelves.is_some_and(|s| !s.is_empty());
         if !own.is_empty() && has_shelves {
-            section_header(ui, "Ваша бібліотека");
+            section_header(ui, crate::i18n::t("Ваша бібліотека", "Your library"));
         }
         playlist_rows(ui, own.iter().copied(), actions);
         for shelf in shelves.into_iter().flatten() {
@@ -368,7 +365,7 @@ impl PanelApp {
         }
         let nothing = library.is_some() && own.is_empty() && shelves.is_some() && !has_shelves;
         if nothing || forced() == Some(Forced::Empty) {
-            message(ui, "Плейлистів поки немає.");
+            message(ui, crate::i18n::t("Плейлистів поки немає.", "No playlists yet."));
         }
     }
 
@@ -376,10 +373,10 @@ impl PanelApp {
     fn generated_section(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Згенеровано для вас").size(15.0).strong().color(style::TEXT));
+            ui.label(egui::RichText::new(crate::i18n::t("Згенеровано для вас", "Made for you")).size(15.0).strong().color(style::TEXT));
             if !self.generated.is_empty() && self.building != Build::Running {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Оновити").clicked() {
+                    if ui.small_button(crate::i18n::t("Оновити", "Refresh")).clicked() {
                         actions.push(Action::Generate);
                     }
                 });
@@ -389,7 +386,7 @@ impl PanelApp {
             Build::Running => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(egui::RichText::new("Збираю плейлисти з нових пісень…").size(13.5).color(style::SECONDARY));
+                    ui.label(egui::RichText::new(crate::i18n::t("Збираю плейлисти з нових пісень…", "Building playlists of new songs…")).size(13.5).color(style::SECONDARY));
                 });
             }
             Build::Failed(error) => {
@@ -398,8 +395,8 @@ impl PanelApp {
                 }
             }
             Build::Idle if self.generated.is_empty() => {
-                ui.label(egui::RichText::new("Три плейлисти пісень, яких ви ще не вподобали, схожих на ваші вподобані.").size(13.0).color(style::SECONDARY));
-                if ui.button("Зібрати плейлисти").clicked() {
+                ui.label(egui::RichText::new(crate::i18n::t("Три плейлисти пісень, яких ви ще не вподобали, схожих на ваші вподобані.", "Three playlists of songs you have not liked yet, close to the ones you have.")).size(13.0).color(style::SECONDARY));
+                if ui.button(crate::i18n::t("Зібрати плейлисти", "Build playlists")).clicked() {
                     actions.push(Action::Generate);
                 }
             }
@@ -412,7 +409,7 @@ impl PanelApp {
             .map(|(index, generated)| Playlist {
                 id: format!("{GENERATED_PREFIX}{index}"),
                 title: generated.title.clone(),
-                subtitle: format!("Пісень: {}", generated.tracks.len()),
+                subtitle: crate::i18n::trf!("Пісень: {}", "Songs: {}", generated.tracks.len()),
                 thumbnail: generated.tracks.first().and_then(|t| t.thumbnail.clone()),
                 podcast: false,
             })

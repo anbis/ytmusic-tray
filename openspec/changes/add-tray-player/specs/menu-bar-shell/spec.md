@@ -46,12 +46,16 @@ On start the app SHALL check that `yt-dlp` and `deno` are available. If any is m
 - **WHEN** the app starts and `yt-dlp` is not on the PATH
 - **THEN** the panel shows that yt-dlp is missing and the command `brew install yt-dlp`
 
-### Requirement: Ukrainian interface
-Every text the app itself shows (tabs, buttons, empty and error states, messages, the icon's context menu) SHALL be in Ukrainian. Headings that YouTube Music provides for the library and the home page SHALL be requested in Ukrainian. Song, artist and playlist names SHALL stay as YouTube gives them.
+### Requirement: Ukrainian or English interface
+Every text the app itself shows (tabs, buttons, empty and error states, messages, the icon's context menu, VoiceOver labels) SHALL be in Ukrainian when Ukrainian is the first language macOS gives the app, and in English otherwise. Headings that YouTube Music provides for the library and the home page SHALL be requested in the same language. Song, artist and playlist names SHALL stay as YouTube gives them.
 
 #### Scenario: Panel in Ukrainian
-- **WHEN** the user opens the panel
+- **WHEN** Ukrainian comes first among the languages set in macOS and the user opens the panel
 - **THEN** the tabs, the player texts and the list states are in Ukrainian
+
+#### Scenario: Panel in English
+- **WHEN** another language comes first, or English is chosen for the app in System Settings, and the user opens the panel
+- **THEN** the tabs, the player texts and the list states are in English
 
 ### Requirement: Interface never waits on the network
 Network and subprocess work SHALL run off the UI thread; while data loads, the panel SHALL stay responsive and show a loading state.

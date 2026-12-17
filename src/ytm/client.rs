@@ -18,8 +18,10 @@ pub const LIKED_SONGS: &str = "VLLM";
 /// Track lists and search are read in English: their bylines are split by English words
 /// ("Song", "plays", "1 hr 29 min").
 const PARSED_LANGUAGE: &str = "en";
-/// Library and home are read in Ukrainian: their texts are only shown, never parsed.
-const SHOWN_LANGUAGE: &str = "uk";
+/// Library and home are read in the interface language: their texts are only shown, never parsed.
+fn shown_language() -> &'static str {
+    crate::i18n::t("uk", "en")
+}
 /// Home feed pages read for recommended playlists; "Mixed for you" was on the third page.
 const HOME_PAGES: usize = 4;
 
@@ -78,7 +80,7 @@ impl Client {
     }
 
     pub async fn library_playlists(&self, session: &Session) -> Result<Vec<Playlist>, YtmError> {
-        let response = self.post_in(SHOWN_LANGUAGE, "browse", json!({"browseId": "FEmusic_liked_playlists"}), session).await?;
+        let response = self.post_in(shown_language(), "browse", json!({"browseId": "FEmusic_liked_playlists"}), session).await?;
         parse::library_playlists(&response)
     }
 
@@ -93,7 +95,7 @@ impl Client {
         let mut shelves = Vec::new();
         let mut body = json!({"browseId": "FEmusic_home"});
         for _ in 0..HOME_PAGES {
-            let page = parse::home_shelves(&self.post_in(SHOWN_LANGUAGE, "browse", body, session).await?)?;
+            let page = parse::home_shelves(&self.post_in(shown_language(), "browse", body, session).await?)?;
             shelves.extend(page.items);
             let Some(token) = page.continuation else { break };
             body = json!({"continuation": token});
