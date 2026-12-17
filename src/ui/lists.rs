@@ -1,0 +1,386 @@
+//! The segmented control and the lists under the player: Queue, Playlists, Likes, Podcasts, Search.
+
+use egui::{Color32, Rect, Response, Sense, Ui, pos2, vec2};
+
+use super::player_view::artwork;
+use super::style::{self, Icon};
+use super::{Build, GENERATED_PREFIX, Load, More, PanelApp, Tab, TrackList};
+use crate::audio::player::Snapshot;
+use crate::core::{Command, ListKey};
+use crate::ytm::{Playlist, Track};
+
+const ROW: f32 = 52.0;
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Queue, "Черга"),
+    (Tab::Playlists, "Плейлисти"),
+    (Tab::Likes, "Вподобане"),
+    (Tab::Podcasts, "Подкасти"),
+    (Tab::Search, "Пошук"),
+];
+
+/// What the user did while the lists were drawn; applied afterwards, when `self` is free again.
+enum Action {
+    Play(ListKey, usize),
+    Jump(usize),
+    Open(Playlist),
+    Back,
+    Retry(ListKey),
+    RetryLibrary,
+    RetryHome,
+    Generate,
+    LoadMore(ListKey),
+    RetryMore(ListKey),
+    Search,
+}
+
+/// Debug builds only: `YTMUSIC_FORCE_STATE=loading|error|empty` shows that state in every list,
+/// to check how each one looks (task 7.1).
+#[derive(Clone, Copy, PartialEq)]
+enum Forced {
+    Loading,
+    Error,
+    Empty,
+}
+
+fn forced() -> Option<Forced> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    match std::env::var("YTMUSIC_FORCE_STATE").ok()?.as_str() {
+        "loading" => Some(Forced::Loading),
+        "error" => Some(Forced::Error),
+        "empty" => Some(Forced::Empty),
+        _ => None,
+    }
+}
+
+fn message(ui: &mut Ui, text: &str) {
+    ui.add_space(28.0);
+    ui.vertical_centered(|ui| ui.label(egui::RichText::new(text).size(13.0).color(style::SECONDARY)));
+}
+
+fn loading(ui: &mut Ui) {
+    ui.add_space(28.0);
+    ui.vertical_centered(|ui| ui.spinner());
+}
+
+fn error_with_retry(ui: &mut Ui, error: &str) -> bool {
+    ui.add_space(20.0);
+    ui.vertical_centered(|ui| {
+        ui.label(egui::RichText::new(error).size(12.5).color(style::SECONDARY));
+        ui.add_space(6.0);
+        ui.button("Повторити").clicked()
+    })
+    .inner
+}
+
+/// A list row: square thumbnail, two lines of text, optional trailing text.
+fn row(ui: &mut Ui, thumb: Option<&str>, title: &str, sub: &str, trailing: &str, enabled: bool, highlighted: bool) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, 6, style::hover_fill());
+    }
+    let art = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 20.0), vec2(40.0, 40.0));
+    artwork(ui, art, thumb, 120, 4.0);
+    if !enabled {
+        ui.painter().rect_filled(art, 4, Color32::from_black_alpha(140));
+    }
+    let (title_color, sub_color) = match (enabled, highlighted) {
+        (false, _) => (style::DIM, style::DIM),
+        (true, true) => (style::ACCENT, style::SECONDARY),
+        (true, false) => (style::TEXT, style::SECONDARY),
+    };
+    let left = art.right() + 10.0;
+    let trailing_width = if trailing.is_empty() { 0.0 } else { 52.0 };
+    let width = rect.right() - left - trailing_width - 6.0;
+    let painter = ui.painter();
+    painter.galley(pos2(left, rect.top() + 9.0), style::line(ui, title, 13.5, title_color, width), title_color);
+    painter.galley(pos2(left, rect.top() + 28.0), style::line(ui, sub, 11.5, sub_color, width), sub_color);
+    if !trailing.is_empty() {
+        painter.text(pos2(rect.right() - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, trailing, egui::FontId::monospace(11.0), sub_color);
+    }
+    response
+}
+
+fn section_header(ui: &mut Ui, title: &str) {
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new(title).size(14.0).strong().color(style::TEXT));
+    ui.add_space(2.0);
+}
+
+fn playlist_rows<'a>(ui: &mut Ui, playlists: impl IntoIterator<Item = &'a Playlist>, actions: &mut Vec<Action>) {
+    for playlist in playlists {
+        if row(ui, playlist.thumbnail.as_deref(), &playlist.title, &playlist.subtitle, "", true, false).clicked() {
+            actions.push(Action::Open(playlist.clone()));
+        }
+    }
+}
+
+/// Loading, failed and forced states of a list; `Some` with the data when it is loaded.
+fn loaded<'a, T>(ui: &mut Ui, state: Option<&'a Load<T>>, retry: fn() -> Action, actions: &mut Vec<Action>) -> Option<&'a T> {
+    match (forced(), state) {
+        (Some(Forced::Loading), _) | (None, None | Some(Load::Loading)) => loading(ui),
+        (Some(Forced::Error), _) => {
+            if error_with_retry(ui, "Примусова помилка (YTMUSIC_FORCE_STATE)") {
+                actions.push(retry());
+            }
+        }
+        (Some(Forced::Empty), _) => {}
+        (None, Some(Load::Failed(error))) => {
+            if error_with_retry(ui, error) {
+                actions.push(retry());
+            }
+        }
+        (None, Some(Load::Loaded(value))) => return Some(value),
+    }
+    None
+}
+
+fn track_row(ui: &mut Ui, track: &Track, playing: bool) -> Response {
+    let duration = track.duration.map(style::mmss).unwrap_or_default();
+    row(ui, track.thumbnail.as_deref(), &track.title, &track.artists, &duration, track.available, playing)
+}
+
+fn is_current(snapshot: &Snapshot, track: &Track) -> bool {
+    snapshot.current.as_ref().is_some_and(|c| c.video_id == track.video_id)
+}
+
+fn tracks(ui: &mut Ui, key: &ListKey, state: Option<&Load<TrackList>>, empty: &str, snapshot: &Snapshot, actions: &mut Vec<Action>) {
+    match (forced(), state) {
+        (Some(Forced::Loading), _) | (None, None | Some(Load::Loading)) => loading(ui),
+        (Some(Forced::Error), _) => {
+            if error_with_retry(ui, "Примусова помилка (YTMUSIC_FORCE_STATE)") {
+                actions.push(Action::Retry(key.clone()));
+            }
+        }
+        (Some(Forced::Empty), _) => message(ui, empty),
+        (None, Some(Load::Failed(error))) => {
+            if error_with_retry(ui, error) {
+                actions.push(Action::Retry(key.clone()));
+            }
+        }
+        (None, Some(Load::Loaded(list))) if list.items.is_empty() => message(ui, empty),
+        (None, Some(Load::Loaded(list))) => {
+            for (index, track) in list.items.iter().enumerate() {
+                if track_row(ui, track, is_current(snapshot, track)).clicked() {
+                    actions.push(Action::Play(key.clone(), index));
+                }
+            }
+            match &list.more {
+                More::Loading => loading(ui),
+                More::Failed(error) => {
+                    if error_with_retry(ui, error) {
+                        actions.push(Action::RetryMore(key.clone()));
+                    }
+                }
+                More::Idle if list.continuation.is_some() => {
+                    // Spec "Long playlist": the next page loads once the end comes into view.
+                    let (end, _) = ui.allocate_exact_size(vec2(1.0, 1.0), Sense::hover());
+                    if ui.is_rect_visible(end.expand(ROW * 4.0)) {
+                        actions.push(Action::LoadMore(key.clone()));
+                    }
+                }
+                More::Idle => {}
+            }
+        }
+    }
+}
+
+impl PanelApp {
+    pub(super) fn tabs(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+        ui.painter().rect_filled(rect, 8, Color32::from_white_alpha(16));
+        let segment = (width - 4.0) / TABS.len() as f32;
+        for (i, (tab, label)) in TABS.iter().enumerate() {
+            let cell = Rect::from_min_size(pos2(rect.left() + 2.0 + segment * i as f32, rect.top() + 2.0), vec2(segment, 26.0));
+            let response = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click());
+            let selected = self.tab == *tab;
+            if selected {
+                ui.painter().rect_filled(cell, 6, Color32::from_white_alpha(46));
+            } else if response.hovered() {
+                ui.painter().rect_filled(cell, 6, style::hover_fill());
+            }
+            let color = if selected { style::TEXT } else { style::SECONDARY };
+            ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, *label, egui::FontId::proportional(12.0), color);
+            if response.clicked() {
+                if self.tab == *tab {
+                    self.open_playlist = None;
+                }
+                self.tab = *tab;
+            }
+        }
+    }
+
+    pub(super) fn tab_content(&mut self, ui: &mut Ui, snapshot: &Snapshot) {
+        let mut actions = Vec::new();
+        match self.tab {
+            Tab::Queue => {
+                if snapshot.upcoming.is_empty() {
+                    message(ui, "Черга порожня. Виберіть пісню в плейлистах, вподобаному або пошуку.");
+                }
+                for (index, track) in &snapshot.upcoming {
+                    if track_row(ui, track, false).clicked() {
+                        actions.push(Action::Jump(*index));
+                    }
+                }
+            }
+            Tab::Playlists | Tab::Podcasts => match self.open_playlist.clone().filter(|p| p.podcast == (self.tab == Tab::Podcasts)) {
+                Some(playlist) => {
+                    let key = match playlist.id.strip_prefix(GENERATED_PREFIX).and_then(|n| n.parse().ok()) {
+                        Some(index) => ListKey::Generated(index),
+                        None => ListKey::Playlist(playlist.id.clone()),
+                    };
+                    self.ensure_list(&key);
+                    ui.horizontal(|ui| {
+                        if style::icon_button(ui, Icon::Back, 28.0, true).clicked() {
+                            actions.push(Action::Back);
+                        }
+                        ui.label(egui::RichText::new(&playlist.title).size(15.0).strong().color(style::TEXT));
+                    });
+                    ui.add_space(4.0);
+                    let empty = if playlist.podcast { "Тут немає епізодів." } else { "Плейлист порожній." };
+                    tracks(ui, &key, self.lists.get(&key), empty, snapshot, &mut actions);
+                }
+                None => self.library_list(ui, self.tab == Tab::Podcasts, &mut actions),
+            },
+            Tab::Likes => {
+                self.ensure_list(&ListKey::Liked);
+                tracks(ui, &ListKey::Liked, self.lists.get(&ListKey::Liked), "Вподобаних пісень поки немає.", snapshot, &mut actions);
+            }
+            Tab::Search => {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("Пошук пісень")
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 7)),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    actions.push(Action::Search);
+                }
+                ui.add_space(6.0);
+                if let Some(key) = self.searched.clone() {
+                    tracks(ui, &key, self.lists.get(&key), "Нічого не знайдено.", snapshot, &mut actions);
+                }
+            }
+        }
+        for action in actions {
+            self.apply(action);
+        }
+    }
+
+    /// The library's playlists followed by the recommended shelves, or with `podcasts` the
+    /// library's podcast lists.
+    fn library_list(&mut self, ui: &mut Ui, podcasts: bool, actions: &mut Vec<Action>) {
+        if !podcasts {
+            self.generated_section(ui, actions);
+        }
+        let library = loaded(ui, self.library.as_ref(), || Action::RetryLibrary, actions);
+        let own: Vec<&Playlist> = library.into_iter().flatten().filter(|p| p.podcast == podcasts).collect();
+        if podcasts {
+            if library.is_some() && own.is_empty() || forced() == Some(Forced::Empty) {
+                message(ui, "Подкастів поки немає.");
+            }
+            playlist_rows(ui, own, actions);
+            return;
+        }
+        let shelves = loaded(ui, self.home.as_ref(), || Action::RetryHome, actions);
+        let has_shelves = shelves.is_some_and(|s| !s.is_empty());
+        if !own.is_empty() && has_shelves {
+            section_header(ui, "Ваша бібліотека");
+        }
+        playlist_rows(ui, own.iter().copied(), actions);
+        for shelf in shelves.into_iter().flatten() {
+            section_header(ui, &shelf.title);
+            playlist_rows(ui, &shelf.playlists, actions);
+        }
+        let nothing = library.is_some() && own.is_empty() && shelves.is_some() && !has_shelves;
+        if nothing || forced() == Some(Forced::Empty) {
+            message(ui, "Плейлистів поки немає.");
+        }
+    }
+
+    /// "Згенеровано для вас": the playlists of new songs kept on the Mac, with build and refresh.
+    fn generated_section(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Згенеровано для вас").size(14.0).strong().color(style::TEXT));
+            if !self.generated.is_empty() && self.building != Build::Running {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Оновити").clicked() {
+                        actions.push(Action::Generate);
+                    }
+                });
+            }
+        });
+        match &self.building {
+            Build::Running => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(egui::RichText::new("Збираю плейлисти з нових пісень…").size(12.5).color(style::SECONDARY));
+                });
+            }
+            Build::Failed(error) => {
+                if error_with_retry(ui, error) {
+                    actions.push(Action::Generate);
+                }
+            }
+            Build::Idle if self.generated.is_empty() => {
+                ui.label(egui::RichText::new("Три плейлисти пісень, яких ви ще не вподобали, схожих на ваші вподобані.").size(12.0).color(style::SECONDARY));
+                if ui.button("Зібрати плейлисти").clicked() {
+                    actions.push(Action::Generate);
+                }
+            }
+            Build::Idle => {}
+        }
+        let playlists: Vec<Playlist> = self
+            .generated
+            .iter()
+            .enumerate()
+            .map(|(index, generated)| Playlist {
+                id: format!("{GENERATED_PREFIX}{index}"),
+                title: generated.title.clone(),
+                subtitle: format!("Пісень: {}", generated.tracks.len()),
+                thumbnail: generated.tracks.first().and_then(|t| t.thumbnail.clone()),
+                podcast: false,
+            })
+            .collect();
+        playlist_rows(ui, &playlists, actions);
+    }
+
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Play(key, start) => {
+                if let Some(Load::Loaded(list)) = self.lists.get(&key) {
+                    self.send(Command::PlayList { tracks: list.items.clone(), start });
+                }
+            }
+            Action::Jump(index) => self.send(Command::JumpTo(index)),
+            Action::Open(playlist) => self.open_playlist = Some(playlist),
+            Action::Back => self.open_playlist = None,
+            Action::Retry(key) => self.load_list(key),
+            Action::RetryLibrary => self.load_library(),
+            Action::RetryHome => self.load_home(),
+            Action::Generate => self.generate(),
+            Action::LoadMore(key) => self.load_more(&key),
+            Action::RetryMore(key) => {
+                if let Some(Load::Loaded(list)) = self.lists.get_mut(&key) {
+                    list.more = More::Idle;
+                }
+                self.load_more(&key);
+            }
+            Action::Search => {
+                let query = self.query.trim().to_string();
+                if !query.is_empty() {
+                    let key = ListKey::Search(query);
+                    self.searched = Some(key.clone());
+                    self.load_list(key);
+                }
+            }
+        }
+    }
+}

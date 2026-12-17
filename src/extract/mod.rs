@@ -1,0 +1,9 @@
+//! Stream links via yt-dlp, a cache for them, and the background prefetcher.
+
+mod cache;
+mod prefetch;
+mod ytdlp;
+
+pub use cache::LinkCache;
+pub use prefetch::{ExtractFuture, Prefetcher, Priority};
+pub use ytdlp::{ExtractError, StreamLink, YtDlp, stop_all};

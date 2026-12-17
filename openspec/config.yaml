@@ -1,0 +1,14 @@
+schema: spec-driven
+
+context: |
+  Personal macOS-only menu bar player for YouTube Music, written in Rust. Single user, not distributed.
+  Hard rule: no web engine anywhere (no WebKit/WebView, Electron, Tauri UI). The UI is native egui.
+  The YouTube layer (InnerTube + yt-dlp) is unofficial and breaks when Google changes things: keep it
+  isolated behind a narrow interface and never let a network call block the UI thread.
+  The Google session is never written to disk in plain text and never logged.
+  Write all artifacts in English. The approved design narrative (Ukrainian) is docs/design.md.
+
+rules:
+  tasks:
+    - Each task ends with something runnable or testable on its own
+    - "Tests that hit the live YouTube account are marked #[ignore] and run on demand"

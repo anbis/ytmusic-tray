@@ -1,0 +1,57 @@
+# Spec Delta
+
+## Purpose
+
+Defines how the player exists on macOS: an icon in the menu bar with a small panel, and nothing else
+on screen or in the Dock.
+
+## ADDED Requirements
+
+### Requirement: Menu bar only presence
+The app SHALL show an icon in the macOS menu bar and SHALL NOT show a Dock icon or a main window, whether started from the terminal or as an `.app` bundle.
+
+#### Scenario: App starts
+- **WHEN** the user launches the app
+- **THEN** an icon appears in the menu bar
+- **AND** no icon appears in the Dock and no window opens
+
+### Requirement: Panel toggles from the icon
+A left click on the menu bar icon SHALL show the panel directly under the icon; a second left click SHALL hide it. The panel SHALL open without a visible delay because it is kept alive between openings.
+
+#### Scenario: Open and close the panel
+- **WHEN** the user left-clicks the icon while the panel is hidden
+- **THEN** the panel appears under the icon within 100 ms
+- **WHEN** the user left-clicks the icon again
+- **THEN** the panel hides
+
+#### Scenario: Panel hides on focus loss
+- **WHEN** the panel is open and the user clicks anywhere outside it
+- **THEN** the panel hides and playback continues
+
+### Requirement: Icon context menu
+A right click on the icon SHALL open a short menu with Play/Pause and Quit.
+
+#### Scenario: Quit from the menu
+- **WHEN** the user right-clicks the icon and chooses Quit
+- **THEN** playback stops and the app exits
+
+### Requirement: Missing external tools are reported
+On start the app SHALL check that `yt-dlp` and `deno` are available. If any is missing, the panel SHALL name the missing tool and show the exact install command instead of the normal content.
+
+#### Scenario: yt-dlp not installed
+- **WHEN** the app starts and `yt-dlp` is not on the PATH
+- **THEN** the panel shows that yt-dlp is missing and the command `brew install yt-dlp`
+
+### Requirement: Ukrainian interface
+Every text the app itself shows (tabs, buttons, empty and error states, messages, the icon's context menu) SHALL be in Ukrainian. Headings that YouTube Music provides for the library and the home page SHALL be requested in Ukrainian. Song, artist and playlist names SHALL stay as YouTube gives them.
+
+#### Scenario: Panel in Ukrainian
+- **WHEN** the user opens the panel
+- **THEN** the tabs, the player texts and the list states are in Ukrainian
+
+### Requirement: Interface never waits on the network
+Network and subprocess work SHALL run off the UI thread; while data loads, the panel SHALL stay responsive and show a loading state.
+
+#### Scenario: Slow network
+- **WHEN** a playlist takes several seconds to load
+- **THEN** the panel can still be scrolled, closed and reopened, and shows a loading indicator for that list

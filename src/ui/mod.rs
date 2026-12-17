@@ -1,0 +1,509 @@
+//! The egui panel (design D9): player block on top, segmented lists below. Renders from its own view
+//! model and the Core's playback snapshot; never does I/O itself.
+
+mod lists;
+mod player_view;
+mod style;
+pub(crate) mod thumbs;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::audio::player::Snapshot;
+use crate::core::{self, Command, CoreHandle, Deps, Event, Generated, ListKey, generated};
+use crate::session::SessionError;
+use crate::shell::{Tray, panel, tools};
+use crate::ytm::{Page, Playlist, Shelf, Track};
+
+const TOAST_FOR: Duration = Duration::from_secs(5);
+const MARGIN: f32 = 16.0;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Auth {
+    Checking,
+    SignedIn,
+    SignedOut(Option<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Queue,
+    Playlists,
+    Likes,
+    Podcasts,
+    Search,
+}
+
+/// System Settings, Privacy & Security, Full Disk Access.
+const FULL_DISK_ACCESS_PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+
+/// The app as a tile the owner drags into the Full Disk Access list: macOS lets no app grant that
+/// access itself, nor ask for it with a prompt.
+fn drag_tile(ui: &mut egui::Ui, bundle: &std::path::Path) {
+    let icon = egui::Image::new(egui::include_image!("../../assets/icon-256.png"))
+        .fit_to_exact_size(egui::vec2(72.0, 72.0))
+        .sense(egui::Sense::drag());
+    let response = ui.add(icon);
+    ui.label(egui::RichText::new(crate::APP_NAME).color(style::TEXT));
+    ui.label(egui::RichText::new("перетягніть у список").small().color(style::SECONDARY));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    if response.drag_started() {
+        let _ = panel::drag_file(bundle);
+    }
+}
+
+/// The `.app` this binary runs from; `None` when it runs outside a bundle, as with `cargo run`.
+fn own_bundle() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    bundle_of(&exe)
+}
+
+fn bundle_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let bundle = exe.ancestors().nth(3)?;
+    (bundle.extension()? == "app").then(|| bundle.to_path_buf())
+}
+
+/// Ids of generated playlists in `Playlist.id` are this prefix and the playlist's index.
+const GENERATED_PREFIX: &str = "local:";
+
+#[derive(Clone, PartialEq)]
+enum Build {
+    Idle,
+    Running,
+    Failed(String),
+}
+
+enum Load<T> {
+    Loading,
+    Loaded(T),
+    Failed(String),
+}
+
+enum More {
+    Idle,
+    Loading,
+    Failed(String),
+}
+
+struct TrackList {
+    items: Vec<Track>,
+    continuation: Option<String>,
+    more: More,
+}
+
+pub struct PanelApp {
+    core: CoreHandle,
+    auth: Auth,
+    missing_tools: Vec<&'static str>,
+    frames: u64,
+    tab: Tab,
+    /// Demo mode: when it started; the panel opens by itself once the startup frames are done.
+    demo: Option<Instant>,
+    shot_requested: bool,
+    /// Demo mode: the track is moved forward and the list scrolled into view once, after loading.
+    demo_arranged: bool,
+    scroll_to: Option<f32>,
+    library: Option<Load<Vec<Playlist>>>,
+    /// Recommended playlist shelves of the home page.
+    home: Option<Load<Vec<Shelf>>>,
+    /// Playlists of new songs kept on the Mac, and the state of a build in progress.
+    generated: Vec<Generated>,
+    building: Build,
+    open_playlist: Option<Playlist>,
+    lists: HashMap<ListKey, Load<TrackList>>,
+    /// Likes set from this panel, by video id, until the list the track came from is reloaded.
+    liked: HashMap<String, bool>,
+    query: String,
+    searched: Option<ListKey>,
+    toast: Option<(String, Instant)>,
+    /// Seek bar position while the user drags it, before the seek is sent.
+    seeking: Option<f32>,
+    volume: Option<f32>,
+    /// Bottom of the player block in scroll content coordinates, from the last frame.
+    player_bottom: f32,
+    scroll_offset: f32,
+    translucent: bool,
+    _tray: Tray,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl PanelApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let ctx = cc.egui_ctx.clone();
+        let demo = crate::demo::requested_tab();
+        let mut deps = Deps::live(runtime.handle());
+        if demo.is_some() {
+            deps = crate::demo::deps(deps);
+        }
+        let core = core::spawn(runtime.handle(), deps, Box::new(move || ctx.request_repaint()));
+        let tray = Tray::create(cc.egui_ctx.clone(), core.commands.clone())?;
+        crate::media_keys::start(core.commands.clone(), core.playback.clone());
+        panel::install(cc, tray.status_item())?;
+        let translucent = panel::install_blur();
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        cc.egui_ctx.add_bytes_loader(Arc::new(thumbs::ThumbLoader::new(runtime.handle().clone())));
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        style::install_system_font(&cc.egui_ctx);
+        let mut app = Self {
+            core,
+            auth: Auth::Checking,
+            missing_tools: tools::missing_tools(&tools::subprocess_path()),
+            frames: 0,
+            tab: Tab::Playlists,
+            demo: None,
+            shot_requested: false,
+            demo_arranged: false,
+            scroll_to: None,
+            library: None,
+            home: None,
+            generated: Vec::new(),
+            building: Build::Idle,
+            open_playlist: None,
+            lists: HashMap::new(),
+            liked: HashMap::new(),
+            query: String::new(),
+            searched: None,
+            toast: None,
+            seeking: None,
+            volume: None,
+            player_bottom: 0.0,
+            scroll_offset: 0.0,
+            translucent,
+            _tray: tray,
+            _runtime: runtime,
+        };
+        if let Some(tab) = demo {
+            app.start_demo(&cc.egui_ctx, &tab);
+        } else if let Some(playlists) = generated::default_path().and_then(|path| generated::load(&path)) {
+            app.set_generated(playlists);
+        }
+        Ok(app)
+    }
+
+    /// With `YTMUSIC_DEMO_SHOT=<file.png>`, saves the panel as drawn a few seconds into the demo
+    /// and quits. The app reads its own frame, so no screen recording permission is needed.
+    fn take_demo_shot(&mut self, ctx: &egui::Context) {
+        let Some(started) = self.demo else { return };
+        if !self.demo_arranged && started.elapsed() > Duration::from_millis(1500) {
+            self.demo_arranged = true;
+            self.send(Command::Seek(Duration::from_secs(74)));
+            if std::env::var("YTMUSIC_DEMO").as_deref() != Ok("player") {
+                self.scroll_to = Some(self.player_bottom - 20.0);
+            }
+        }
+        if self.shot_requested || started.elapsed() < Duration::from_secs(3) {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+        let Some(path) = std::env::var_os("YTMUSIC_DEMO_SHOT") else { return };
+        self.shot_requested = true;
+        ctx.request_screenshot(move |image| {
+            crate::demo::save_shot(&image, std::path::Path::new(&path));
+            std::process::exit(0);
+        });
+        ctx.request_repaint();
+    }
+
+    /// Demo mode (`YTMUSIC_DEMO`, debug builds): invented data, a track playing, the panel open.
+    fn start_demo(&mut self, ctx: &egui::Context, tab: &str) {
+        crate::demo::register_covers(ctx);
+        self.set_generated(crate::demo::generated());
+        self.tab = match tab {
+            "queue" | "player" => Tab::Queue,
+            "likes" => Tab::Likes,
+            "podcasts" => Tab::Podcasts,
+            _ => Tab::Playlists,
+        };
+        self.send(Command::PlayList { tracks: crate::demo::queue(), start: 0 });
+        self.demo = Some(Instant::now());
+    }
+
+    fn send(&self, command: Command) {
+        let _ = self.core.commands.send(command);
+    }
+
+    fn load_library(&mut self) {
+        self.library = Some(Load::Loading);
+        self.send(Command::LoadLibrary);
+    }
+
+    fn generate(&mut self) {
+        self.building = Build::Running;
+        self.send(Command::GeneratePlaylists);
+    }
+
+    /// Shows these generated playlists; their tracks go in as ready lists, so nothing fetches them.
+    fn set_generated(&mut self, playlists: Vec<Generated>) {
+        self.lists.retain(|key, _| !matches!(key, ListKey::Generated(_)));
+        for (index, playlist) in playlists.iter().enumerate() {
+            let list = TrackList { items: playlist.tracks.clone(), continuation: None, more: More::Idle };
+            self.lists.insert(ListKey::Generated(index), Load::Loaded(list));
+        }
+        if self.open_playlist.as_ref().is_some_and(|p| p.id.starts_with(GENERATED_PREFIX)) {
+            self.open_playlist = None;
+        }
+        self.generated = playlists;
+    }
+
+    fn load_home(&mut self) {
+        self.home = Some(Load::Loading);
+        self.send(Command::LoadHome);
+    }
+
+    fn load_list(&mut self, key: ListKey) {
+        self.lists.insert(key.clone(), Load::Loading);
+        self.send(Command::LoadTracks { key, continuation: None });
+    }
+
+    /// Loads a list the first time it is shown.
+    fn ensure_list(&mut self, key: &ListKey) {
+        if !self.lists.contains_key(key) {
+            self.load_list(key.clone());
+        }
+    }
+
+    fn load_more(&mut self, key: &ListKey) {
+        let Some(Load::Loaded(list)) = self.lists.get_mut(key) else { return };
+        let Some(continuation) = list.continuation.clone() else { return };
+        if !matches!(list.more, More::Idle) {
+            return;
+        }
+        list.more = More::Loading;
+        self.send(Command::LoadTracks { key: key.clone(), continuation: Some(continuation) });
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Pong => {}
+            Event::SignedIn => {
+                self.auth = Auth::SignedIn;
+                self.load_library();
+                self.load_home();
+            }
+            Event::SignedOut(reason) => self.auth = Auth::SignedOut(reason),
+            Event::TrackFailed(message) => self.toast = Some((message, Instant::now())),
+            Event::Library(result) => {
+                self.library = Some(match result {
+                    Ok(playlists) => Load::Loaded(playlists),
+                    Err(error) => Load::Failed(error),
+                });
+            }
+            Event::Liked { track, liked, result } => self.on_liked(track, liked, result),
+            Event::Generated(result) => match result {
+                Ok(playlists) => {
+                    self.set_generated(playlists);
+                    self.building = Build::Idle;
+                }
+                Err(error) => self.building = Build::Failed(error),
+            },
+            Event::Home(result) => {
+                self.home = Some(match result {
+                    Ok(shelves) => Load::Loaded(shelves),
+                    Err(error) => Load::Failed(error),
+                });
+            }
+            Event::Tracks { key, page, appended } => self.on_tracks(key, page, appended),
+        }
+    }
+
+    /// Liked on the account: what this panel set, else what the Likes list or the track's own list said.
+    fn is_liked(&self, track: &Track) -> bool {
+        if let Some(liked) = self.liked.get(&track.video_id) {
+            return *liked;
+        }
+        let in_likes = matches!(self.lists.get(&ListKey::Liked), Some(Load::Loaded(list)) if list.items.iter().any(|t| t.video_id == track.video_id));
+        track.liked || in_likes
+    }
+
+    fn toggle_like(&mut self, track: &Track) {
+        let liked = !self.is_liked(track);
+        self.liked.insert(track.video_id.clone(), liked);
+        self.send(Command::SetLiked { track: track.clone(), liked });
+    }
+
+    fn on_liked(&mut self, track: Track, liked: bool, result: Result<(), String>) {
+        if let Err(error) = result {
+            self.liked.insert(track.video_id.clone(), !liked);
+            self.toast = Some((format!("Не вдалося змінити вподобання: {error}"), Instant::now()));
+            return;
+        }
+        let Some(Load::Loaded(list)) = self.lists.get_mut(&ListKey::Liked) else { return };
+        list.items.retain(|t| t.video_id != track.video_id);
+        if liked {
+            list.items.insert(0, Track { liked: true, ..track });
+        }
+    }
+
+    fn on_tracks(&mut self, key: ListKey, page: Result<Page<Track>, String>, appended: bool) {
+        if !appended {
+            let state = match page {
+                Ok(page) => Load::Loaded(TrackList { items: page.items, continuation: page.continuation, more: More::Idle }),
+                Err(error) => Load::Failed(error),
+            };
+            self.lists.insert(key, state);
+            return;
+        }
+        let Some(Load::Loaded(list)) = self.lists.get_mut(&key) else { return };
+        match page {
+            Ok(page) => {
+                list.items.extend(page.items);
+                list.continuation = page.continuation;
+                list.more = More::Idle;
+            }
+            Err(error) => list.more = More::Failed(error),
+        }
+    }
+
+    fn signed_out_screen(&mut self, ui: &mut egui::Ui, reason: Option<String>) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(200.0);
+            ui.label(egui::RichText::new(crate::APP_NAME).size(20.0).strong().color(style::TEXT));
+            ui.add_space(16.0);
+            if ui.button("Увійти через Chrome").clicked() {
+                self.auth = Auth::Checking;
+                self.send(Command::SignIn);
+            }
+            if let Some(reason) = reason {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(&reason).color(style::SECONDARY));
+                if reason == SessionError::PrivacyBlocked.to_string() {
+                    ui.add_space(8.0);
+                    if ui.button("Відкрити налаштування").clicked() {
+                        let _ = std::process::Command::new("/usr/bin/open").arg(FULL_DISK_ACCESS_PANE).spawn();
+                    }
+                    if let Some(bundle) = own_bundle() {
+                        ui.add_space(16.0);
+                        drag_tile(ui, &bundle);
+                    }
+                }
+            }
+        });
+    }
+
+    fn missing_tools_screen(&self, ui: &mut egui::Ui) {
+        ui.add_space(24.0);
+        ui.heading("Бракує програм");
+        ui.label("Встановіть їх через Homebrew і перезапустіть застосунок:");
+        for tool in &self.missing_tools {
+            ui.monospace(tools::install_command(tool));
+        }
+    }
+
+    fn main_screen(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) {
+        let mut area = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some(offset) = self.scroll_to.take() {
+            area = area.vertical_scroll_offset(offset);
+        }
+        let output = area.show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin::same(MARGIN as i8)).show(ui, |ui| {
+                let top = ui.min_rect().top();
+                self.player_block(ui, snapshot);
+                self.player_bottom = ui.min_rect().bottom() - top;
+                ui.add_space(18.0);
+                self.tabs(ui);
+                ui.add_space(10.0);
+                self.tab_content(ui, snapshot);
+            });
+        });
+        self.scroll_offset = output.state.clamped_offset().y;
+        if self.scroll_offset > self.player_bottom - 40.0 && snapshot.current.is_some() {
+            self.mini_bar(ui, snapshot);
+        }
+    }
+
+    fn toast(&mut self, ui: &mut egui::Ui) {
+        let Some((message, since)) = &self.toast else { return };
+        if since.elapsed() > TOAST_FOR {
+            self.toast = None;
+            return;
+        }
+        let width = ui.max_rect().width() - 2.0 * MARGIN - 24.0;
+        let message = message.clone();
+        egui::Area::new(egui::Id::unique("toast"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(58, 28, 34))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(width);
+                        ui.label(egui::RichText::new(message).size(12.0).color(style::TEXT));
+                    });
+            });
+        ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+impl eframe::App for PanelApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frames += 1;
+        if self.frames == 2 {
+            // eframe showed the (transparent) window after frame 1; take it off screen.
+            panel::hide();
+        } else if self.frames == 3 && self.demo.is_some() {
+            panel::show();
+        } else if self.frames == 1 {
+            ctx.request_repaint();
+        }
+        while let Ok(event) = self.core.events.try_recv() {
+            self.handle(event);
+        }
+        // Keeps the panel above System Settings while the owner drags the app into Full Disk Access.
+        let privacy_blocked = SessionError::PrivacyBlocked.to_string();
+        panel::set_pinned(matches!(&self.auth, Auth::SignedOut(Some(reason)) if *reason == privacy_blocked));
+        panel::hide_if_focus_lost();
+        self.take_demo_shot(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let background = if self.translucent { style::translucent_bg() } else { style::SOLID_BG };
+        ui.painter().rect_filled(ui.max_rect(), 12, background);
+        if !self.missing_tools.is_empty() {
+            self.missing_tools_screen(ui);
+            return;
+        }
+        match self.auth.clone() {
+            Auth::Checking => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(260.0);
+                    ui.spinner();
+                });
+            }
+            Auth::SignedOut(reason) => self.signed_out_screen(ui, reason),
+            Auth::SignedIn => {
+                let snapshot = self.core.playback.lock().unwrap().clone();
+                self.main_screen(ui, &snapshot);
+                if snapshot.playing || snapshot.loading {
+                    ui.ctx().request_repaint_after(Duration::from_millis(250));
+                }
+            }
+        }
+        self.toast(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bundle_of;
+    use std::path::Path;
+
+    #[test]
+    fn bundle_is_found_only_for_a_binary_inside_an_app() {
+        assert_eq!(
+            bundle_of(Path::new("/Applications/ytmusic-tray.app/Contents/MacOS/ytmusic-tray")).as_deref(),
+            Some(Path::new("/Applications/ytmusic-tray.app"))
+        );
+        assert_eq!(bundle_of(Path::new("/Users/me/ytmusic-tray/target/debug/ytmusic-tray")), None);
+        assert_eq!(bundle_of(Path::new("/ytmusic-tray")), None);
+    }
+}
