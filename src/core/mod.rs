@@ -503,7 +503,8 @@ impl Core {
         let effects = player.tick();
         let playing = player.is_playing();
         let position = player.position();
-        let changed = !effects.is_empty();
+        // apply() publishes the whole snapshot only when the track changed.
+        let changed = effects.iter().any(|effect| matches!(effect, Effect::Changed));
         self.apply(effects);
         if playing && !changed {
             // Position only, without copying the queue: the panel repaints on its own schedule

@@ -40,5 +40,5 @@ YouTube час від часу змінюється, тоді допомагає
       brew upgrade yt-dlp
 
 ВИДАЛЕННЯ
-Меню значка → «Вийти». Видаліть Дзиґа.app і папки
+Клацніть значок у меню-барі з натиснутою Option → «Вийти». Видаліть Дзиґа.app і папки
 ~/Library/Application Support/ytmusic-tray та ~/Library/Caches/ytmusic-tray.

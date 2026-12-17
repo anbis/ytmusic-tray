@@ -32,9 +32,13 @@
 ## Features
 
 - **Menu bar only.** Click the icon, a panel drops down; click away and it hides. The icon shows
-  whether music plays (a record while it does); right-click it to play or pause, Option-click for the menu with Quit. No
-  Dock icon, no window to manage.
-- **Native.** Rust and egui, no Electron and no web engine, so it opens instantly.
+  whether music plays (a record while it does); right-click it to play or pause, Option-click for
+  the menu with Quit. No Dock icon, no window to manage.
+- **Player always in view.** The current track, its controls, the progress and the volume stay at
+  the top with the tabs; only the list below scrolls. The playing track spins as a record.
+- **Native and light.** Rust and egui, no Electron and no web engine, so it opens instantly. While
+  music plays with the panel closed it uses well under 1% of a CPU core; nothing moves or redraws
+  unless you look at it.
 - **No separate login.** It uses the YouTube session of Chrome's default profile, YouTube Premium
   included.
 - **Your library.** Playlists, liked songs, podcasts and the mixes from the YouTube Music home page.
@@ -47,12 +51,11 @@
 - **Ukrainian or English.** The interface is in Ukrainian when Ukrainian comes first among the
   languages set in macOS (or chosen for the app in System Settings, General, Language & Region),
   in English otherwise. Library and home texts from YouTube follow the same language.
-- **Accessible.** Every control is named for VoiceOver; Tab and the arrow keys move through the
-  panel, Space plays or pauses, Esc closes it and Cmd+F opens the search. With "Reduce
-  transparency" or "Increase contrast" turned on in macOS, the panel uses a solid background. Text and buttons are sized and colored to stay readable. With "Reduce
-  motion" the record of the playing track does not spin.
-
-The interface is in Ukrainian.
+- **Accessible.** Every control is named for VoiceOver, the icon-only tabs included (their names
+  also show on hover); Tab and the arrow keys move through the panel, Space plays or pauses, Esc
+  closes it and Cmd+F opens the search. With "Reduce transparency" or "Increase contrast" turned on
+  in macOS, the panel uses a solid background. Text and buttons are sized and colored to stay
+  readable. With "Reduce motion" the record of the playing track does not spin.
 
 ## Install
 
@@ -70,9 +73,10 @@ You need an Apple Silicon Mac with macOS 13 or later, Google Chrome signed in to
    `Дзиґа.app` to Applications.
 3. Open it. macOS warns that it cannot check the developer, because the app is not signed with an
    Apple certificate: click Done, then System Settings → Privacy & Security → **Open Anyway**.
-4. Click the menu bar icon, then **Увійти через Chrome** (sign in with Chrome). macOS blocks
-   reading Chrome's data at first: click **Відкрити налаштування** (open settings) and drag the
-   app's icon from the panel into the Full Disk Access list. Restart the app and sign in again.
+4. Click the menu bar icon, then **Sign in with Chrome** (**Увійти через Chrome** in Ukrainian).
+   macOS blocks reading Chrome's data at first: click **Open Settings** (**Відкрити
+   налаштування**) and drag the app's icon from the panel into the Full Disk Access list. Restart
+   the app and sign in again.
 5. When macOS asks whether Дзиґа may use "Chrome Safe Storage" in the Keychain, choose
    **Always Allow**.
 
@@ -162,7 +166,7 @@ mode:
 
 ```bash
 for tab in playlists queue likes podcasts; do
-  YTMUSIC_NO_BLUR=1 YTMUSIC_DEMO=$tab YTMUSIC_DEMO_SHOT=docs/screenshots/$tab.png cargo run
+  YTMUSIC_LANG=uk YTMUSIC_NO_BLUR=1 YTMUSIC_DEMO=$tab YTMUSIC_DEMO_SHOT=docs/screenshots/$tab.png cargo run
 done
 ```
 
